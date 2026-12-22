@@ -1,10 +1,11 @@
 import * as THREE from "three";
 import ThreeGlobe from "three-globe";
-import { buildContinentMask, OCEAN } from "./earth";
-import { createEarthMesh } from "./earthMaterial";
-import { CITIES, ERAS, formatYear, type City } from "./cities";
-import { CityLayer, latLonToVec } from "./cityLayer";
-import { Walker, type WalkInput } from "./walker";
+import { buildContinentMask, OCEAN } from "./world/earth";
+import { createEarthMesh } from "./world/earthMaterial";
+import { CITIES, ERAS, formatYear, type City } from "./data/cities";
+import { CityLayer } from "./scene/cityLayer";
+import { latLonToVec } from "./world/geo";
+import { Walker, type WalkInput } from "./scene/walker";
 import {
   KNOWLEDGE_TO_UNLOCK,
   Progress,
@@ -16,14 +17,15 @@ import {
   type GameEvent,
   type ShopItem,
   type TransportKind,
-} from "./game";
-import { elevationAt, isIceAt, loadTerrain, terrainAt, type TerrainKind } from "./terrain";
-import { buildCostGrid, type CostGrid } from "./pathfind";
-import { makeQuest, makeQuiz, type Quiz } from "./quests";
-import { Guide } from "./guide";
-import { buildRoadNetwork, RoadLayer, roadStyle, type Road } from "./roads";
-import { FogOfWar } from "./fog";
-import { HIDDEN_KINDS, HIDDEN_PLACES, HiddenLayer, generateWells, type HiddenPlace } from "./hidden";
+} from "./game/progress";
+import { elevationAt, isIceAt, loadTerrain, terrainAt, type TerrainKind } from "./world/terrain";
+import { buildCostGrid, type CostGrid } from "./world/pathfind";
+import { makeQuest, makeQuiz, type Quiz } from "./game/quests";
+import { Guide } from "./ui/guide";
+import { buildRoadNetwork, RoadLayer, roadStyle, type Road } from "./world/roads";
+import { FogOfWar } from "./world/fog";
+import { HIDDEN_KINDS, HIDDEN_PLACES, generateWells, type HiddenPlace } from "./data/hiddenPlaces";
+import { HiddenLayer } from "./scene/hiddenLayer";
 
 // The rules guide — created first so it catches keys before the game does.
 const guide = new Guide();
@@ -69,7 +71,7 @@ scene.add(unitWorld);
 
 // ---------- The Earth ----------
 
-// The surface: our own shader colouring (src/earthMaterial.ts) — no pixelation when zooming in.
+// The surface: our own shader colouring (src/world/earthMaterial.ts) — no pixelation when zooming in.
 // Once the map has loaded, the descent from the whole globe to the traveller starts.
 // If the guide is open, the descent waits until it is closed.
 let mapReady = false;
@@ -114,7 +116,7 @@ const applyContinents = () => (continentsLayer.visible = continentsBox.checked);
 continentsBox.addEventListener("change", applyContinents);
 applyContinents();
 
-// latLonToVec (in cityLayer.ts): the Y axis points to the North Pole, longitude 0° towards +Z, eastern longitudes towards +X.
+// latLonToVec (in world/geo.ts): the Y axis points to the North Pole, longitude 0° towards +Z, eastern longitudes towards +X.
 
 function toLatLon(v: THREE.Vector3) {
   return {
@@ -297,10 +299,12 @@ let costGrid: CostGrid | null = null; // traversal cost (for pathfinding) — on
 function showRoads(era: number) {
   if (!costGrid) {
     roadLayer.show([], era);
+    hiddenLayer.setTrails([]);
     return;
   }
   if (!roadNetworks.has(era)) roadNetworks.set(era, buildRoadNetwork(CITIES.filter((c) => c.eras.includes(era)), costGrid));
   roadLayer.show(roadNetworks.get(era)!, era);
+  hiddenLayer.setTrails(roadNetworks.get(era)!); // faint tracks from the roads towards the hidden places
 }
 terrainReady.then(() => {
   costGrid = buildCostGrid((lat, lon) => mask.at(lat, lon) === OCEAN, elevationAt, isIceAt);
@@ -669,7 +673,12 @@ function updatePlaces() {
       toast({ kind: "sense", text: `${HIDDEN_KINDS[near.kind].icon} ${HIDDEN_KINDS[near.kind].sense}${where}` });
     }
   }
-  hiddenLayer.update((pl) => debug.revealAll || progress.isDiscovered(pl), cameraUnit.copy(camera.position).divideScalar(R));
+  hiddenLayer.update(
+    (pl) => debug.revealAll || progress.isDiscovered(pl),
+    cameraUnit.copy(camera.position).divideScalar(R),
+    (pl) => debug.noFog || debug.revealAll || fog.isRevealed(pl.lat, pl.lon), // hints only where the map is revealed
+    performance.now() / 1000,
+  );
 }
 
 const previousPosition = walker.position.clone();

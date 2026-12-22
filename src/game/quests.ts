@@ -1,9 +1,9 @@
 // Delivery quests and knowledge questions — generated from the city data.
 
 import * as THREE from "three";
-import { CITIES, type City } from "./cities";
-import { latLonToVec } from "./cityLayer";
-import type { Quest } from "./game";
+import { CITIES, type City } from "../data/cities";
+import { latLonToVec } from "../world/geo";
+import type { Quest } from "./progress";
 
 const EARTH_RADIUS_KM = 6371;
 

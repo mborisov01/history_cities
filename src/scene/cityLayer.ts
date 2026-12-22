@@ -1,7 +1,8 @@
 // Cities on the globe: a square on the ground + a name label, and detecting when the traveller steps into a square.
 
 import * as THREE from "three";
-import type { City } from "./cities";
+import type { City } from "../data/cities";
+import { latLonToVec } from "../world/geo";
 
 const EARTH_RADIUS_KM = 6371;
 export const CITY_SQUARE_KM = 30; // where squares overlap (Mycenae/Tiryns), the closer city wins
@@ -56,11 +57,6 @@ export function labelSprite(text: string, worldScale: number) {
   return sprite;
 }
 
-export function latLonToVec(latDeg: number, lonDeg: number) {
-  const lat = THREE.MathUtils.degToRad(latDeg);
-  const lon = THREE.MathUtils.degToRad(lonDeg);
-  return new THREE.Vector3(Math.cos(lat) * Math.sin(lon), Math.sin(lat), Math.cos(lat) * Math.cos(lon));
-}
 
 export class CityLayer {
   readonly group = new THREE.Group();

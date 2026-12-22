@@ -1,4 +1,4 @@
-// Prepares the data for our own Earth colouring (see src/earthMaterial.ts).
+// Prepares the data for our own Earth colouring (see src/world/earthMaterial.ts).
 // The shader paints the map itself; here we only compute the smooth fields it reads:
 //
 //   public/map/coast.png   8192×4096, grey: signed distance to the coast (128 = coast, >128 land, <128 water)

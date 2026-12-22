@@ -1,10 +1,10 @@
 // Game progress: XP, animals, knowledge (unlocks eras), delivery quests and transport.
 // Saved in localStorage so it survives a reload.
 
-import { CITIES, ERAS, type City } from "./cities";
-import type { TerrainKind } from "./terrain";
-import type { VisitedRoads } from "./roads";
-import type { HiddenPlace } from "./hidden";
+import { CITIES, ERAS, type City } from "../data/cities";
+import type { TerrainKind } from "../world/terrain";
+import type { VisitedRoads } from "../world/roads";
+import type { HiddenPlace } from "../data/hiddenPlaces";
 
 // ---------- Transport ----------
 

@@ -1,5 +1,5 @@
 // Rules guide: shown on the first run and via the "❓ Правила" button.
-// The numbers come from game.ts — the rules stay correct if they change.
+// The numbers come from game/progress.ts — the rules stay correct if they change.
 
 import {
   CAMEL_XP,
@@ -16,10 +16,10 @@ import {
   SHOP,
   HUNGRY_FACTOR,
   THIRSTY_FACTOR,
-} from "./game";
-import { ROAD_STYLES } from "./roads";
-import { ENTER_KM, HIDDEN_PLACES, SEE_KM, SENSE_KM } from "./hidden";
-import { REFILL_TO, SETTLEMENT_GOLD, WELL_WATER, XP_PER_DISCOVERY } from "./game";
+} from "../game/progress";
+import { ROAD_STYLES } from "../world/roads";
+import { ENTER_KM, HIDDEN_PLACES, SEE_KM, SENSE_KM } from "../data/hiddenPlaces";
+import { REFILL_TO, SETTLEMENT_GOLD, WELL_WATER, XP_PER_DISCOVERY } from "../game/progress";
 
 const SEEN_KEY = "history-cities:guide-seen";
 const t = (k: keyof typeof TRANSPORT) => `${TRANSPORT[k].icon} ${TRANSPORT[k].name.toLowerCase()} (${TRANSPORT[k].baseKmS} км/с)`;

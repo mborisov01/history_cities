@@ -6,8 +6,8 @@
 // Each road is split into ~10 km segments; travelled ones turn green (like visited cities).
 
 import * as THREE from "three";
-import type { City } from "./cities";
-import { latLonToVec } from "./cityLayer";
+import type { City } from "../data/cities";
+import { latLonToVec } from "./geo";
 import { findPath, type CostGrid, type PathResult } from "./pathfind";
 
 const EARTH_RADIUS_KM = 6371;

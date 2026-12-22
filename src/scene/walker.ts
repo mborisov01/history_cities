@@ -2,7 +2,7 @@
 // State: position (unit vector) and heading (unit vector tangent to the sphere at that point).
 
 import * as THREE from "three";
-import type { TransportKind } from "./game";
+import type { TransportKind } from "../game/progress";
 
 export type WalkInput = {
   forward: number; // -1 (back) .. 1 (forward)

@@ -5,8 +5,7 @@
 //                  SEE_KM   — you spot it: it appears on the map (XP);
 //                  ENTER_KM — you enter it: reward and a window with a description.
 
-import * as THREE from "three";
-import { labelSprite, latLonToVec } from "./cityLayer";
+import { latLonToVec } from "../world/geo";
 
 export type HiddenKind = "oasis" | "tribe" | "trader" | "settlement" | "well";
 
@@ -105,189 +104,21 @@ function rng(seed: number) {
 }
 
 /**
- * Wells in the deserts of Egypt, Arabia and Syria — one per ~1.5°, only on desert land
- * and at least 60 km away from cities and other hidden places.
+ * Wells in the deserts of Egypt, Arabia and Syria — one per ~3°, only on desert land
+ * and at least 120 km away from cities and other hidden places.
  */
 export function generateWells(isDesert: (lat: number, lon: number) => boolean, avoid: { lat: number; lon: number }[]): HiddenPlace[] {
   const wells: HiddenPlace[] = [];
   const far = (lat: number, lon: number) =>
-    [...avoid, ...wells].every((o) => latLonToVec(lat, lon).angleTo(latLonToVec(o.lat, o.lon)) * EARTH_RADIUS_KM >= 60);
-  for (let lat = 20; lat < 38; lat += 1.5) {
-    for (let lon = 24; lon < 52; lon += 1.5) {
+    [...avoid, ...wells].every((o) => latLonToVec(lat, lon).angleTo(latLonToVec(o.lat, o.lon)) * EARTH_RADIUS_KM >= 120);
+  for (let lat = 20; lat < 38; lat += 3) {
+    for (let lon = 24; lon < 52; lon += 3) {
       const r = rng(Math.round(lat * 1000) * 7919 + Math.round(lon * 1000));
-      const wl = lat + r() * 1.5;
-      const wn = lon + r() * 1.5;
+      const wl = lat + r() * 3;
+      const wn = lon + r() * 3;
       if (!isDesert(wl, wn) || !far(wl, wn)) continue;
       wells.push(p(`well-${wl.toFixed(2)}-${wn.toFixed(2)}`, "well", "Кладенец", wl, wn, "Стар кладенец на керванен път. Малко вода за меховете — и знак, че тук минават хора."));
     }
   }
   return wells;
-}
-
-// ---------- 3D props (1 unit = 1 km; orientation doesn't matter — the props are round) ----------
-
-const mat = (color: string) => new THREE.MeshLambertMaterial({ color });
-
-function palm(x: number, z: number, h: number) {
-  const g = new THREE.Group();
-  const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.2, h, 6), mat("#7a5230"));
-  trunk.position.set(x, h / 2, z);
-  g.add(trunk);
-  for (let k = 0; k < 5; k++) {
-    const leaf = new THREE.Mesh(new THREE.SphereGeometry(1, 8, 4), mat("#2f8a3a"));
-    leaf.scale.set(1.3, 0.18, 0.45);
-    const a = (k / 5) * Math.PI * 2;
-    leaf.position.set(x + Math.cos(a) * 0.9, h, z + Math.sin(a) * 0.9);
-    leaf.rotation.y = -a;
-    leaf.rotation.z = -0.35;
-    g.add(leaf);
-  }
-  return g;
-}
-
-function propsFor(kind: HiddenKind) {
-  const g = new THREE.Group();
-  if (kind === "oasis") {
-    const pond = new THREE.Mesh(new THREE.CircleGeometry(2.6, 24), mat("#3a8fd0"));
-    pond.rotation.x = -Math.PI / 2;
-    pond.position.y = 0.05;
-    g.add(pond);
-    [[3.4, 0, 4.5], [-3.2, 1.5, 5], [0.5, -3.6, 4], [-1.5, 3.4, 4.8], [3.2, -2.5, 3.8], [-3.6, -2.2, 4.2]].forEach(([x, z, h]) => g.add(palm(x, z, h)));
-  } else if (kind === "tribe") {
-    [[0, -2.5], [2.6, 1.2], [-2.6, 1.4]].forEach(([x, z], k) => {
-      const tent = new THREE.Mesh(new THREE.ConeGeometry(1.7, 2.4, 6), mat(k % 2 ? "#8a5a2b" : "#c9a26a"));
-      tent.position.set(x, 1.2, z);
-      g.add(tent);
-    });
-    const fire = new THREE.Mesh(new THREE.SphereGeometry(0.45, 8, 6), new THREE.MeshBasicMaterial({ color: "#ff8a2a" }));
-    fire.position.y = 0.4;
-    g.add(fire);
-  } else if (kind === "trader") {
-    const awning = new THREE.Mesh(new THREE.BoxGeometry(4.5, 0.15, 3), mat("#b3261e"));
-    awning.position.y = 2.6;
-    g.add(awning);
-    for (const [x, z] of [[-2, -1.3], [2, -1.3], [-2, 1.3], [2, 1.3]]) {
-      const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.08, 2.6, 5), mat("#5b3a1a"));
-      pole.position.set(x, 1.3, z);
-      g.add(pole);
-    }
-    [[-1, 0, 1.1], [0.6, 0.6, 0.9], [1.2, -0.7, 0.8]].forEach(([x, z, s]) => {
-      const crate = new THREE.Mesh(new THREE.BoxGeometry(s, s, s), mat("#a0763f"));
-      crate.position.set(x, s / 2, z);
-      g.add(crate);
-    });
-    [[-2.8, 2.2], [-3.4, 1.4], [3, 2]].forEach(([x, z]) => {
-      const amphora = new THREE.Mesh(new THREE.CylinderGeometry(0.25, 0.4, 1.2, 8), mat("#c46a3a"));
-      amphora.position.set(x, 0.6, z);
-      g.add(amphora);
-    });
-  } else if (kind === "settlement") {
-    [[0, 0, 2.2, 1.6], [2.8, 1.5, 1.6, 1.2], [-2.6, 1.8, 1.8, 1.3], [1.5, -2.8, 1.5, 1.1], [-2, -2.4, 1.7, 1.2]].forEach(([x, z, s, h]) => {
-      const house = new THREE.Mesh(new THREE.BoxGeometry(s, h, s), mat("#d8b888"));
-      house.position.set(x, h / 2, z);
-      g.add(house);
-    });
-    const tower = new THREE.Mesh(new THREE.BoxGeometry(1.1, 2.6, 1.1), mat("#c9a26a")); // temple / tower
-    tower.position.set(0, 2.9, 0);
-    g.add(tower);
-  } else {
-    const ring = new THREE.Mesh(new THREE.TorusGeometry(0.9, 0.3, 6, 14), mat("#8f8a82"));
-    ring.rotation.x = -Math.PI / 2;
-    ring.position.y = 0.3;
-    g.add(ring);
-    const water = new THREE.Mesh(new THREE.CircleGeometry(0.7, 14), mat("#3a8fd0"));
-    water.rotation.x = -Math.PI / 2;
-    water.position.y = 0.32;
-    g.add(water);
-    for (const x of [-1, 1]) {
-      const post = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.08, 1.6, 5), mat("#5b3a1a"));
-      post.position.set(x, 0.8, 0);
-      g.add(post);
-    }
-    const beam = new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.07, 2.2, 5), mat("#5b3a1a"));
-    beam.rotation.z = Math.PI / 2;
-    beam.position.y = 1.6;
-    g.add(beam);
-  }
-  return g;
-}
-
-type Marker = { place: HiddenPlace; center: THREE.Vector3; group: THREE.Group; label: THREE.Sprite };
-
-/** 3D props and names of the spotted places; discovery by distance. */
-export class HiddenLayer {
-  readonly group = new THREE.Group();
-  private markers: Marker[] = [];
-
-  constructor(private worldScale: number) {
-    this.add(HIDDEN_PLACES);
-  }
-
-  get count() {
-    return this.markers.length;
-  }
-
-  get places() {
-    return this.markers.map((m) => m.place);
-  }
-
-  /** Adds places (the wells are generated once the terrain has loaded). */
-  add(places: HiddenPlace[]) {
-    for (const place of places) {
-      const kind = HIDDEN_KINDS[place.kind];
-      const center = latLonToVec(place.lat, place.lon);
-      const east = new THREE.Vector3(0, 1, 0).cross(center).normalize();
-      const north = new THREE.Vector3().crossVectors(center, east);
-      const g = new THREE.Group();
-      // local: X = east, Y = up, Z = south; 1 unit = 1 km
-      const props = propsFor(place.kind);
-      props.scale.setScalar(1 / EARTH_RADIUS_KM);
-      props.position.copy(center);
-      props.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(east, center, north.clone().negate()));
-      g.add(props);
-      const label = labelSprite(`${kind.icon} ${place.name}`, this.worldScale);
-      label.position.copy(center).multiplyScalar(1 + 6 / EARTH_RADIUS_KM);
-      g.add(label);
-      g.visible = false;
-      this.group.add(g);
-      this.markers.push({ place, center, group: g, label });
-    }
-  }
-
-  private within(p: THREE.Vector3, km: number, filter: (place: HiddenPlace) => boolean = () => true) {
-    return this.markers.filter((m) => filter(m.place) && p.angleTo(m.center) * EARTH_RADIUS_KM <= km).map((m) => m.place);
-  }
-
-  /** The place containing the point (within ENTER_KM, the closest one), or null. */
-  placeAt(p: THREE.Vector3) {
-    let best: HiddenPlace | null = null;
-    let bestKm = ENTER_KM;
-    for (const m of this.markers) {
-      const km = p.angleTo(m.center) * EARTH_RADIUS_KM;
-      if (km <= bestKm) {
-        best = m.place;
-        bestKm = km;
-      }
-    }
-    return best;
-  }
-
-  /** Undiscovered places within sight (SEE_KM). */
-  seen(p: THREE.Vector3, isDiscovered: (place: HiddenPlace) => boolean) {
-    return this.within(p, SEE_KM, (pl) => !isDiscovered(pl));
-  }
-
-  /** Undiscovered places that can be sensed (SENSE_KM) — for the hints. */
-  sensed(p: THREE.Vector3, isDiscovered: (place: HiddenPlace) => boolean) {
-    return this.within(p, SENSE_KM, (pl) => !isDiscovered(pl));
-  }
-
-  /** Shows only the discovered ones; names — when the camera is low enough and the place faces it. */
-  update(isDiscovered: (place: HiddenPlace) => boolean, cameraPos: THREE.Vector3) {
-    const altitudeKm = (cameraPos.length() - 1) * EARTH_RADIUS_KM;
-    for (const m of this.markers) {
-      m.group.visible = isDiscovered(m.place);
-      m.label.visible = altitudeKm < 2500 && m.center.dot(cameraPos) > 1.0005;
-    }
-  }
 }
