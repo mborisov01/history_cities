@@ -7,6 +7,8 @@ import { ENTER_KM, HIDDEN_KINDS, HIDDEN_PLACES, SEE_KM, SENSE_KM, type HiddenKin
 import type { Road } from "../world/roads";
 
 const EARTH_RADIUS_KM = 6371;
+/** The props are modelled in km for a bigger traveller — scale to the current world. */
+const PROP_SCALE = 0.3;
 
 // ---------- 3D props (1 unit = 1 km; orientation doesn't matter — the props are round) ----------
 
@@ -29,7 +31,60 @@ function palm(x: number, z: number, h: number) {
   return g;
 }
 
-function propsFor(kind: HiddenKind) {
+/** Village huts in the style of the region: Sumerian reed houses, Egyptian mud-brick, round stone huts elsewhere. */
+function huts(lon: number) {
+  const g = new THREE.Group();
+  const spots = [[0, 0], [3.2, 1.4], [-3, 1.9], [1.6, -3.2], [-2.2, -2.8], [4.2, -1.8], [-4.6, -0.6]];
+  if (lon > 38) {
+    // Sumerian mudhif: a vault of reed bundles, open at the ends
+    spots.forEach(([x, z], k) => {
+      const len = k === 0 ? 4 : 2.6;
+      const hut = new THREE.Mesh(new THREE.CylinderGeometry(1, 1, len, 10, 1, false, 0, Math.PI), mat(k === 0 ? "#c9b27a" : "#bfa46b"));
+      hut.rotation.z = Math.PI / 2; // lying on its side, the arc up
+      hut.rotation.y = (k * 0.7) % Math.PI;
+      hut.position.set(x, 0, z);
+      g.add(hut);
+      for (const end of [-1, 1]) {
+        const post = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.18, 1.4, 5), mat("#a88d52")); // bundled reed pillars at the entrance
+        post.position.set(x + (end * len) / 2 * Math.cos(hut.rotation.y), 0.7, z - (end * len) / 2 * Math.sin(hut.rotation.y));
+        g.add(post);
+      }
+    });
+    const pen = new THREE.Mesh(new THREE.TorusGeometry(1.4, 0.12, 4, 16), mat("#8a7448")); // reed fence for the animals
+    pen.rotation.x = -Math.PI / 2;
+    pen.position.set(-0.5, 0.3, 4);
+    g.add(pen);
+  } else if (lon < 35) {
+    // Egyptian mud-brick houses with flat roofs and a palm or two
+    spots.forEach(([x, z], k) => {
+      const s = k === 0 ? 2.4 : 1.5 + (k % 3) * 0.25;
+      const h = 1 + (k % 2) * 0.4;
+      const house = new THREE.Mesh(new THREE.BoxGeometry(s, h, s * 0.8), mat(k % 2 ? "#b99a70" : "#c8aa7e"));
+      house.position.set(x, h / 2, z);
+      g.add(house);
+      const roof = new THREE.Mesh(new THREE.BoxGeometry(s * 0.5, 0.5, s * 0.4), mat("#a68660")); // roof shelter
+      roof.position.set(x + s * 0.2, h + 0.25, z);
+      g.add(roof);
+    });
+    [[1, 3.6, 4.5], [-4.2, 3, 4]].forEach(([x, z, h]) => g.add(palm(x, z, h)));
+  } else {
+    // round stone huts with conical thatched roofs
+    spots.forEach(([x, z], k) => {
+      const r = k === 0 ? 1.4 : 1;
+      const wall = new THREE.Mesh(new THREE.CylinderGeometry(r, r * 1.05, 1.2, 9), mat("#9b8b75"));
+      wall.position.set(x, 0.6, z);
+      const roof = new THREE.Mesh(new THREE.ConeGeometry(r * 1.25, 1.4, 9), mat("#a88d52"));
+      roof.position.set(x, 1.9, z);
+      g.add(wall, roof);
+    });
+  }
+  const fire = new THREE.Mesh(new THREE.SphereGeometry(0.35, 8, 6), new THREE.MeshBasicMaterial({ color: "#ff8a2a" }));
+  fire.position.set(0.8, 0.3, 2);
+  g.add(fire);
+  return g;
+}
+
+function propsFor(kind: HiddenKind, lon: number) {
   const g = new THREE.Group();
   if (kind === "oasis") {
     const pond = new THREE.Mesh(new THREE.CircleGeometry(2.6, 24), mat("#3a8fd0"));
@@ -66,14 +121,7 @@ function propsFor(kind: HiddenKind) {
       g.add(amphora);
     });
   } else if (kind === "settlement") {
-    [[0, 0, 2.2, 1.6], [2.8, 1.5, 1.6, 1.2], [-2.6, 1.8, 1.8, 1.3], [1.5, -2.8, 1.5, 1.1], [-2, -2.4, 1.7, 1.2]].forEach(([x, z, s, h]) => {
-      const house = new THREE.Mesh(new THREE.BoxGeometry(s, h, s), mat("#d8b888"));
-      house.position.set(x, h / 2, z);
-      g.add(house);
-    });
-    const tower = new THREE.Mesh(new THREE.BoxGeometry(1.1, 2.6, 1.1), mat("#c9a26a")); // temple / tower
-    tower.position.set(0, 2.9, 0);
-    g.add(tower);
+    g.add(huts(lon));
   } else {
     const ring = new THREE.Mesh(new THREE.TorusGeometry(0.9, 0.3, 6, 14), mat("#8f8a82"));
     ring.rotation.x = -Math.PI / 2;
@@ -149,19 +197,19 @@ const birdsTexture = () =>
 
 type HintStyle = { texture: () => THREE.Texture; widthKm: number; heightKm: number; circling?: boolean };
 const HINTS: Partial<Record<HiddenKind, HintStyle>> = {
-  tribe: { texture: () => plume("rgba(90, 90, 95, ALPHA)", 0.55), widthKm: 9, heightKm: 26 },
-  settlement: { texture: () => plume("rgba(200, 200, 205, ALPHA)", 0.5), widthKm: 10, heightKm: 22 },
-  trader: { texture: () => plume("rgba(214, 180, 120, ALPHA)", 0.5), widthKm: 14, heightKm: 12 },
-  oasis: { texture: birdsTexture, widthKm: 12, heightKm: 8, circling: true },
+  tribe: { texture: () => plume("rgba(90, 90, 95, ALPHA)", 0.55), widthKm: 2.5, heightKm: 8 },
+  settlement: { texture: () => plume("rgba(200, 200, 205, ALPHA)", 0.5), widthKm: 2.8, heightKm: 6.5 },
+  trader: { texture: () => plume("rgba(214, 180, 120, ALPHA)", 0.5), widthKm: 4, heightKm: 3.5 },
+  oasis: { texture: birdsTexture, widthKm: 3.5, heightKm: 2.4, circling: true },
 };
 const hintTextures = new Map<HiddenKind, THREE.Texture>();
 
-const TRAIL_MAX_KM = 180; // places farther than this from a road get no track
-const TRAIL_MIN_KM = 18; // too close to the road — no track needed
+const TRAIL_MAX_KM = 120; // places farther than this from a road get no track
+const TRAIL_MIN_KM = 6; // too close to the road — no track needed
 const TRAIL_SHARE = 0.6; // the track fades out after this share of the way (hints the direction, not the spot)
-const DASH_KM = 3;
-const GAP_KM = 2.5;
-const TRAIL_WIDTH_KM = 1.6;
+const DASH_KM = 0.9;
+const GAP_KM = 0.7;
+const TRAIL_WIDTH_KM = 0.35;
 
 type Marker = {
   place: HiddenPlace;
@@ -199,13 +247,13 @@ export class HiddenLayer {
       const north = new THREE.Vector3().crossVectors(center, east);
       const g = new THREE.Group();
       // local: X = east, Y = up, Z = south; 1 unit = 1 km
-      const props = propsFor(place.kind);
-      props.scale.setScalar(1 / EARTH_RADIUS_KM);
+      const props = propsFor(place.kind, place.lon);
+      props.scale.setScalar(PROP_SCALE / EARTH_RADIUS_KM);
       props.position.copy(center);
       props.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(east, center, north.clone().negate()));
       g.add(props);
       const label = labelSprite(`${kind.icon} ${place.name}`, this.worldScale);
-      label.position.copy(center).multiplyScalar(1 + 6 / EARTH_RADIUS_KM);
+      label.position.copy(center).multiplyScalar(1 + 1.8 / EARTH_RADIUS_KM);
       g.add(label);
       g.visible = false;
       this.group.add(g);
@@ -270,10 +318,10 @@ export class HiddenLayer {
       const material = m.hint.material as THREE.SpriteMaterial;
       if (HINTS[m.place.kind]?.circling) {
         // birds circle above the oasis
-        const r = 6 / EARTH_RADIUS_KM;
+        const r = 1.8 / EARTH_RADIUS_KM;
         m.hint.position
           .copy(m.center)
-          .multiplyScalar(1 + 9 / EARTH_RADIUS_KM)
+          .multiplyScalar(1 + 2.6 / EARTH_RADIUS_KM)
           .addScaledVector(m.east, Math.cos(phase * 0.5) * r)
           .addScaledVector(m.north, Math.sin(phase * 0.5) * r);
         material.rotation = Math.sin(phase * 0.5) * 0.3;

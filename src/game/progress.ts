@@ -17,16 +17,16 @@ export type AnimalKind = "foot" | "camel" | "horse";
 
 export const TRANSPORT: Record<TransportKind, { name: string; icon: string; baseKmS: number }> = {
   // slower — for a sense of scale and distance
-  foot: { name: "Пеш", icon: "🚶", baseKmS: 16 },
-  camel: { name: "Камила", icon: "🐪", baseKmS: 36 },
-  horse: { name: "Конче", icon: "🐎", baseKmS: 72 },
-  train: { name: "Влак", icon: "🚂", baseKmS: 120 },
-  car: { name: "Автомобил", icon: "🚗", baseKmS: 145 },
-  plane: { name: "Самолет", icon: "✈️", baseKmS: 280 },
-  boat: { name: "Лодка", icon: "🛶", baseKmS: 25 },
-  galley: { name: "Галера", icon: "🚣", baseKmS: 36 },
-  caravel: { name: "Каравела", icon: "⛵", baseKmS: 68 },
-  steamship: { name: "Параход", icon: "🚢", baseKmS: 110 },
+  foot: { name: "Пеш", icon: "🚶", baseKmS: 7 },
+  camel: { name: "Камила", icon: "🐪", baseKmS: 16 },
+  horse: { name: "Конче", icon: "🐎", baseKmS: 32 },
+  train: { name: "Влак", icon: "🚂", baseKmS: 54 },
+  car: { name: "Автомобил", icon: "🚗", baseKmS: 65 },
+  plane: { name: "Самолет", icon: "✈️", baseKmS: 126 },
+  boat: { name: "Лодка", icon: "🛶", baseKmS: 11 },
+  galley: { name: "Галера", icon: "🚣", baseKmS: 16 },
+  caravel: { name: "Каравела", icon: "⛵", baseKmS: 30 },
+  steamship: { name: "Параход", icon: "🚢", baseKmS: 50 },
 };
 
 /** From which era (index into ERAS) the vehicle is available. */

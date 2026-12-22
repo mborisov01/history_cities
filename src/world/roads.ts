@@ -12,7 +12,7 @@ import { findPath, type CostGrid, type PathResult } from "./pathfind";
 
 const EARTH_RADIUS_KM = 6371;
 const CHUNK_KM = 10; // segment length (for colouring what has been travelled)
-const SNAP_MARGIN_KM = 8; // beyond the road edge — how much further still counts as being on it
+const SNAP_MARGIN_KM = 3; // beyond the road edge — how much further still counts as being on it
 const MAX_KM = 2500; // farthest neighbour we search a road to
 const CANDIDATES = 5; // to how many nearest neighbours we search a road
 const NEIGHBOR_MAX_KM = 900; // extra roads (outside the tree) — only to close neighbours
@@ -21,11 +21,11 @@ const MAX_DETOUR = 3; // extra road only if it is at most 3 times longer than th
 
 /** How roads look and how much they speed you up depending on the era (index into ERAS). */
 export const ROAD_STYLES = [
-  { upToEra: 2, name: "Керванна пътека", factor: 1.4, color: "#a37b4c", widthKm: 8 },
-  { upToEra: 7, name: "Павиран път", factor: 1.7, color: "#8f8a82", widthKm: 10 },
-  { upToEra: 8, name: "Пощенски път", factor: 1.8, color: "#7b6a58", widthKm: 10 },
-  { upToEra: 9, name: "Шосе", factor: 2.0, color: "#4d443b", widthKm: 11 },
-  { upToEra: 11, name: "Магистрала", factor: 2.3, color: "#2c2c30", widthKm: 12 },
+  { upToEra: 2, name: "Керванна пътека", factor: 1.4, color: "#a37b4c", widthKm: 1.2 },
+  { upToEra: 7, name: "Павиран път", factor: 1.7, color: "#8f8a82", widthKm: 1.6 },
+  { upToEra: 8, name: "Пощенски път", factor: 1.8, color: "#7b6a58", widthKm: 1.6 },
+  { upToEra: 9, name: "Шосе", factor: 2.0, color: "#4d443b", widthKm: 1.8 },
+  { upToEra: 11, name: "Магистрала", factor: 2.3, color: "#2c2c30", widthKm: 2 },
 ];
 export const roadStyle = (era: number) => ROAD_STYLES.find((s) => era <= s.upToEra) ?? ROAD_STYLES[ROAD_STYLES.length - 1];
 const VISITED_COLOR = new THREE.Color("#4fb83f");

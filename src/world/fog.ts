@@ -11,7 +11,9 @@ const H = 512;
 const EARTH_RADIUS_KM = 6371;
 const KM_PER_DEG = (Math.PI * EARTH_RADIUS_KM) / 180;
 const STORAGE_KEY = "history-cities:fog";
-export const REVEAL_RADIUS_KM = 200;
+/** Height of the fog layer — above roads, rivers, palms and city buildings. */
+const FOG_HEIGHT_KM = 2;
+export const REVEAL_RADIUS_KM = 70;
 
 const vertexShader = /* glsl */ `
   varying vec2 vUv;
@@ -88,7 +90,7 @@ export class FogOfWar {
       polygonOffsetUnits: -12,
     });
     // Same tessellation as the Earth, ~250 m above it — above the roads and city squares.
-    this.mesh = new THREE.Mesh(new THREE.SphereGeometry(1 + 0.25 / EARTH_RADIUS_KM, 512, 256), material);
+    this.mesh = new THREE.Mesh(new THREE.SphereGeometry(1 + FOG_HEIGHT_KM / EARTH_RADIUS_KM, 512, 256), material);
     this.mesh.rotation.y = -Math.PI / 2; // like the Earth: longitude 0° towards +Z
     this.mesh.renderOrder = 10; // after everything transparent (the city squares)
   }

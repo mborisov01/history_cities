@@ -26,9 +26,9 @@ export const HIDDEN_KINDS: Record<HiddenKind, { icon: string; title: string; col
   well: { icon: "⛲", title: "Кладенец", color: "#6fa8dc", sense: "Следи от кервани водят натам" },
 };
 
-export const SENSE_KM = 120;
-export const SEE_KM = 50;
-export const ENTER_KM = 15;
+export const SENSE_KM = 50;
+export const SEE_KM = 20;
+export const ENTER_KM = 5;
 
 const EARTH_RADIUS_KM = 6371;
 

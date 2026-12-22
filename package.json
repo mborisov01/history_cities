@@ -7,7 +7,7 @@
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview",
-    "map-data": "node scripts/build-map-data.mjs"
+    "map-data": "node scripts/build-map-data.mjs && node scripts/build-rivers.mjs"
   },
   "devDependencies": {
     "@types/d3-geo": "^3.1.1",

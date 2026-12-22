@@ -26,6 +26,10 @@ import { buildRoadNetwork, RoadLayer, roadStyle, type Road } from "./world/roads
 import { FogOfWar } from "./world/fog";
 import { HIDDEN_KINDS, HIDDEN_PLACES, generateWells, type HiddenPlace } from "./data/hiddenPlaces";
 import { HiddenLayer } from "./scene/hiddenLayer";
+import { Atmosphere } from "./world/atmosphere";
+import { RiverLayer } from "./world/rivers";
+import { PalmLayer, rng } from "./scene/palms";
+import { AncientLayer, has3DModel } from "./scene/ancientSites";
 
 // The rules guide — created first so it catches keys before the game does.
 const guide = new Guide();
@@ -59,10 +63,8 @@ const R = 100;
 
 const camera = new THREE.PerspectiveCamera(40, 1, 0.02, 2000); // small near plane — the camera can come down to a few km
 scene.add(camera);
-scene.add(new THREE.AmbientLight(0xffffff, 1.2));
-const sun = new THREE.DirectionalLight(0xffffff, 2.2);
-sun.position.set(1, 1.5, 2); // the light is attached to the camera — the visible side is always lit
-camera.add(sun);
+// a warm low sun, sky dome and haze (src/world/atmosphere.ts)
+const atmosphere = new Atmosphere(scene);
 
 /** Group in unit-sphere scale — the traveller and the continents layer live here. */
 const unitWorld = new THREE.Group();
@@ -127,7 +129,7 @@ function toLatLon(v: THREE.Vector3) {
 
 // ---------- The traveller ----------
 
-const PERSON_HEIGHT = 4 / EARTH_RADIUS_KM; // 4 km — makes the world feel big
+const PERSON_HEIGHT = 0.6 / EARTH_RADIUS_KM; // 0.6 km — small next to cities and pyramids, the world feels big
 // Start: Mesopotamia, between Uruk and Ur — or ?start=LAT,LON in the URL (e.g. ?start=42.7,23.32)
 const START = (() => {
   const [lat, lon] = (new URLSearchParams(location.search).get("start") ?? "").split(",").map(Number);
@@ -182,7 +184,7 @@ function updateHud() {
   setText(hud.xp, String(progress.xp));
   const water = Math.ceil(progress.water);
   const food = Math.ceil(progress.food);
-  const thirsty = water <= 0 && terrainNow === "desert" && usesSupplies(transportNow);
+  const thirsty = water <= 0 && terrainNow === "desert" && !byRiver && usesSupplies(transportNow);
   const hungry = food <= 0 && usesSupplies(transportNow);
   setText(
     hud.inventory,
@@ -278,8 +280,32 @@ const ports = new Set(
 );
 const isPort = (c: City) => ports.has(c.name);
 
-const cityLayer = new CityLayer(CITIES, R, isPort);
+const cityLayer = new CityLayer(CITIES, R, isPort, (city, era) => has3DModel(city.name, era));
 unitWorld.add(cityLayer.group);
+
+// Rivers, palms along them, and the 3D cities and monuments of the earliest era.
+const rivers = new RiverLayer();
+unitWorld.add(rivers.group);
+const palms = new PalmLayer();
+unitWorld.add(palms.group);
+const ancient = new AncientLayer(R, palms);
+unitWorld.add(ancient.group);
+rivers.ready.then(() => {
+  // date palms in a band along both banks, denser near the water, only on land
+  const rand = rng(77);
+  for (const { p, side, halfKm } of rivers.banks(0.45)) {
+    for (const s of [-1, 1]) {
+      if (rand() > 0.55) continue;
+      const off = halfKm + 0.25 + Math.pow(rand(), 2) * 3.5;
+      const q = p.clone().addScaledVector(side, (s * off) / EARTH_RADIUS_KM).normalize();
+      if (isWaterAt(q)) continue;
+      palms.add(q, 0.7 + rand() * 0.5, rand() * 6.3);
+    }
+  }
+  palms.flush();
+});
+/** By a river there is always water to drink. */
+let byRiver = false;
 
 // Hidden places (oases, tribes, merchants) — visible once you discover them.
 const hiddenLayer = new HiddenLayer(R);
@@ -397,7 +423,7 @@ function moveWalker(dt: number) {
     }
     // supplies: food on land, water in the desert
     const km = before.angleTo(walker.position) * EARTH_RADIUS_KM;
-    if (km > 0) showEvents(progress.consume(km, terrainNow === "desert"));
+    if (km > 0) showEvents(progress.consume(km, terrainNow === "desert" && !byRiver));
   }
 }
 
@@ -600,6 +626,7 @@ function applyYear() {
     band.classList.toggle("active", band.dataset.era === String(era));
   }
   cityLayer.setEra(era);
+  ancient.setEra(era);
   showRoads(era);
   if (openCity && !cityLayer.isShown(openCity)) showPopup(null);
   else if (openCity) showPopup(openCity); // the question and the quest depend on the era
@@ -767,11 +794,12 @@ const PLACE_NAMES = ["🌊 Океан", "🟩 Европа", "🟧 Северн�
 function updateTransport() {
   const { lat, lon } = toLatLon(walker.position);
   terrainNow = onWater ? null : terrainAt(lat, lon);
+  byRiver = !onWater && rivers.isNear(walker.position, 4);
   transportNow = progress.transport(cityLayer.currentEra, onWater);
   walker.setTransport(transportNow);
   const road = roadNow && transportNow !== "plane" ? roadStyle(cityLayer.currentEra).factor : 0;
   speedNowKmS = progress.speedKmS(transportNow, transportNow === "plane" ? null : terrainNow, road);
-  if (usesSupplies(transportNow) && !onWater) speedNowKmS *= progress.supplyFactor(terrainNow === "desert");
+  if (usesSupplies(transportNow) && !onWater) speedNowKmS *= progress.supplyFactor(terrainNow === "desert" && !byRiver);
   speedNowKmS *= debug.speed;
 }
 
@@ -795,9 +823,9 @@ function updateWhere() {
 const MIN_TILT = 0;
 const MAX_TILT = THREE.MathUtils.degToRad(85);
 const DEFAULT_TILT = THREE.MathUtils.degToRad(35);
-const MIN_ALTITUDE = 12 / EARTH_RADIUS_KM;
+const MIN_ALTITUDE = 2 / EARTH_RADIUS_KM;
 const MAX_ALTITUDE = 4;
-const PLAY_ALTITUDE = 160 / EARTH_RADIUS_KM; // play height: ~160 km
+const PLAY_ALTITUDE = 35 / EARTH_RADIUS_KM; // play height: ~35 km
 const INTRO_ALTITUDE = 3.2; // at the start the whole globe is visible
 const INTRO_DELAY_MS = 700;
 const INTRO_DURATION_MS = 3500;
@@ -1032,11 +1060,16 @@ function frame(time: number) {
   }
   camera.lookAt(lookTarget);
   updateCompass();
+  atmosphere.update(focus, camera, R);
+  const cameraKm = (camera.position.length() / R - 1) * EARTH_RADIUS_KM;
+  rivers.update(cameraKm);
+  palms.update(cameraKm);
+  ancient.update(cameraUnit.copy(camera.position).divideScalar(R), (lat, lon) => debug.noFog || debug.revealAll || fog.isRevealed(lat, lon));
 
   // The camera near plane grows with altitude: this keeps depth precise so the fog
   // (250 m above ground) doesn't "leak" from afar. Below ~200 km it stays small because of the traveller (4–10 km).
   const altitudeKm = (camera.position.length() / R - 1) * EARTH_RADIUS_KM;
-  const near = altitudeKm > 200 ? 0.3 * (altitudeKm / EARTH_RADIUS_KM) * R : 0.02;
+  const near = altitudeKm > 200 ? 0.3 * (altitudeKm / EARTH_RADIUS_KM) * R : 0.005;
   if (Math.abs(camera.near - near) > near * 0.05) {
     camera.near = near;
     camera.updateProjectionMatrix();

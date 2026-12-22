@@ -5,7 +5,7 @@ import type { City } from "../data/cities";
 import { latLonToVec } from "../world/geo";
 
 const EARTH_RADIUS_KM = 6371;
-export const CITY_SQUARE_KM = 30; // where squares overlap (Mycenae/Tiryns), the closer city wins
+export const CITY_SQUARE_KM = 12; // where squares overlap (Mycenae/Tiryns), the closer city wins
 
 type CityMarker = {
   city: City;
@@ -69,8 +69,14 @@ export class CityLayer {
   /**
    * worldScale — the scale of the group that `group` will be added to (because of the labels).
    * isPort — cities with a port get ⚓ in front of their name.
+   * hasModel — cities with a 3D model in that era: their square becomes a faint patch under the buildings.
    */
-  constructor(cities: City[], worldScale = 1, isPort: (city: City) => boolean = () => false) {
+  constructor(
+    cities: City[],
+    worldScale = 1,
+    isPort: (city: City) => boolean = () => false,
+    private hasModel: (city: City, era: number) => boolean = () => false,
+  ) {
     const size = CITY_SQUARE_KM / EARTH_RADIUS_KM;
     for (const city of cities) {
       const center = latLonToVec(city.lat, city.lon);
@@ -141,7 +147,10 @@ export class CityLayer {
 
   setEra(era: number) {
     this.era = era;
-    for (const m of this.markers) m.square.visible = this.isShown(m.city);
+    for (const m of this.markers) {
+      m.square.visible = this.isShown(m.city);
+      (m.square.material as THREE.MeshBasicMaterial).opacity = this.hasModel(m.city, era) ? 0.22 : 1;
+    }
   }
 
   isShown(city: City) {

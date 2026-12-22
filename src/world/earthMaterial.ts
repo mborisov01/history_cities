@@ -6,12 +6,14 @@
 // and fractal noise adds detail that appears gradually as you zoom in.
 
 import * as THREE from "three";
+import { sunUniforms } from "./atmosphere";
 
 const vertexShader = /* glsl */ `
   varying vec2 vUv;
   varying vec3 vPos;
   varying vec3 vNormalView;
   varying vec3 vViewPos;
+  #include <fog_pars_vertex>
 
   void main() {
     vUv = uv;
@@ -20,6 +22,8 @@ const vertexShader = /* glsl */ `
     vec4 mv = modelViewMatrix * vec4(position, 1.0);
     vViewPos = mv.xyz;
     gl_Position = projectionMatrix * mv;
+    vec4 mvPosition = mv;
+    #include <fog_vertex>
   }
 `;
 
@@ -27,6 +31,8 @@ const fragmentShader = /* glsl */ `
   uniform sampler2D coastTex;   // signed distance to the coast, 8192×4096
   uniform sampler2D terrainTex; // R elevation, G depth, B ice
   uniform sampler2D coverTex;   // R forest, G desert
+  uniform vec3 sunDirView;      // direction to the sun, view space (src/world/atmosphere.ts)
+  #include <fog_pars_fragment>
 
   varying vec2 vUv;
   varying vec3 vPos;
@@ -107,6 +113,12 @@ const fragmentShader = /* glsl */ `
     return normalize(abs(fDet) * surfNorm - grad);
   }
 
+  // Dune profile along the wind: a long gentle windward slope, a short steep slip face (0…1, 1 at the crest).
+  float duneProfile(float phase) {
+    float f = fract(phase);
+    return smoothstep(0.0, 0.7, f) * (1.0 - smoothstep(0.7, 1.0, f));
+  }
+
   // Sharp antialiased edge: the transition is exactly one screen pixel wide.
   float edge(float v, float threshold) {
     float w = max(fwidth(v), 1e-5);
@@ -170,7 +182,8 @@ const fragmentShader = /* glsl */ `
     // base: plains → tundra towards north/south
     vec3 land = mix(GRASS, TUNDRA, edge(abs(lat) + nZone * 7.0, 60.0));
     land = mix(land, FOREST * (0.9 + 0.25 * nRelief), edge(cover.r + nZone * 0.3, 0.5));
-    land = mix(land, DESERT * (0.96 + 0.08 * nRelief), edge(cover.g - nZone * 0.3, 0.5));
+    float desertA = edge(cover.g - nZone * 0.3, 0.5);
+    land = mix(land, DESERT * (0.96 + 0.08 * nRelief), desertA);
     // mountains: blend to brownish (the relief data is smoothed — peaks come out lower)
     land = mix(land, MOUNTAIN * (0.9 + 0.2 * nRelief), smoothstep(500.0, 1700.0, elev) * 0.9);
     // high ground: white above the snow line (lower towards the poles)
@@ -179,20 +192,52 @@ const fragmentShader = /* glsl */ `
     // ice: glaciers, Greenland, Antarctica
     land = mix(land, ICE, edge(terrain.b + nZone * 0.25, 0.5));
 
+    // ---------- Dunes: long ridges across the wind in the sand seas (draa ~6 km, dunes ~1.3 km) ----------
+    // not on the river plains (Mesopotamia, the Nile valley are flat silt) nor in the mountains
+    float rawElev = terrain.r * 255.0 * 25.0;
+    float duneW = desertA * landA * smoothstep(80.0, 260.0, rawElev) * (1.0 - smoothstep(1300.0, 1900.0, rawElev));
+    float dunes = 0.0;
+    if (duneW > 0.01) {
+      const float F1 = 6371.0 / 6.0;
+      const float F2 = 6371.0 / 1.3;
+      float fade1 = clamp(1.6 - F1 * pixelRad * 6.0, 0.0, 1.0);
+      float fade2 = clamp(1.6 - F2 * pixelRad * 14.0, 0.0, 1.0);
+      // local flat coordinates (radians): x east, y north — fine away from the poles and the 180° seam
+      float latR = asin(clamp(p.y, -1.0, 1.0));
+      vec2 xy = vec2(atan(p.x, p.z) * cos(latR), latR);
+      // ridges across a north-westerly wind; the phase wanders so the crests bend, split and merge
+      vec2 wind1 = normalize(vec2(0.55, -0.83));
+      vec2 wind2 = normalize(vec2(0.75, -0.66));
+      float wander1 = snoise(vec3(xy * F1 * 0.08, 1.7)) * 3.0 + snoise(vec3(xy * F1 * 0.3, 4.2)) * 0.6;
+      float wander2 = snoise(vec3(xy * F2 * 0.1, 7.3)) * 1.8 + snoise(vec3(xy * F2 * 0.3, 2.9)) * 0.5;
+      float amp1 = 0.55 + 0.45 * snoise(vec3(xy * F1 * 0.05, 9.1));
+      float amp2 = 0.5 + 0.5 * snoise(vec3(xy * F2 * 0.04, 3.3));
+      float big = duneProfile(dot(xy, wind1) * F1 + wander1) * amp1 * fade1;
+      float small = fade2 > 0.0 ? pow(0.5 + 0.5 * sin(6.2832 * (dot(xy, wind2) * F2 + wander2)), 2.0) * amp2 * fade2 : 0.0;
+      // stronger in the sandy core of the desert, softer at its edges
+      float sand = smoothstep(0.45, 0.85, cover.g + nZone * 0.15);
+      dunes = (big * 45.0 + small * 9.0) * duneW * (0.3 + 0.7 * sand);
+      land *= 1.0 + duneW * (big * 0.08 + small * 0.03 - 0.05); // crests catch the light, troughs a bit darker
+    }
+
     // fine colour variation (fields, groves, rocks) that appears when zooming in
     land *= 0.93 + 0.14 * (0.5 + 0.5 * nZone);
 
     vec3 color = mix(water, land, landA);
 
-    // ---------- Lighting: the light comes from the camera ----------
-    // Height (in scene units: radius 100 = 6371 km), exaggerated ×12, land only
-    float height = elev * landA * (100.0 / 6371000.0) * 12.0;
+    // ---------- Lighting: a warm low sun (src/world/atmosphere.ts) and a cool sky ----------
+    // Height (in scene units: radius 100 = 6371 km), exaggerated ×12 (dunes ×6), land only
+    // in the sand seas the rocky relief noise gives way to the dunes
+    float height = (elev * landA * 12.0 * (1.0 - 0.6 * duneW) + dunes * 12.0) * (100.0 / 6371000.0);
     vec3 n = perturbNormal(vViewPos, normalize(vNormalView), height);
-    vec3 L = normalize(vec3(1.0, 1.5, 2.0));
+    vec3 L = normalize(sunDirView);
     float diffuse = max(dot(n, L), 0.0);
     vec3 V = normalize(-vViewPos);
-    float spec = pow(max(dot(n, normalize(L + V)), 0.0), 60.0) * 0.3 * (1.0 - landA);
-    gl_FragColor = vec4(color * (0.45 + 0.65 * diffuse) + spec, 1.0);
+    float spec = pow(max(dot(n, normalize(L + V)), 0.0), 60.0) * 0.45 * (1.0 - landA);
+    vec3 sunCol = vec3(1.0, 0.9, 0.76);
+    vec3 skyCol = vec3(0.42, 0.46, 0.55);
+    gl_FragColor = vec4(color * (skyCol + sunCol * 0.85 * diffuse) + spec * sunCol, 1.0);
+    #include <fog_fragment>
   }
 `;
 
@@ -218,7 +263,10 @@ export function createEarthMesh(renderer: THREE.WebGLRenderer, onReady?: () => v
   const material = new THREE.ShaderMaterial({
     vertexShader,
     fragmentShader,
+    fog: true, // haze in the distance (scene.fog)
     uniforms: {
+      ...THREE.UniformsUtils.clone(THREE.UniformsLib.fog),
+      ...sunUniforms,
       coastTex: { value: loadDataTexture(loader, "/map/coast.png", anisotropy) },
       terrainTex: { value: loadDataTexture(loader, "/map/terrain.png", anisotropy) },
       coverTex: { value: loadDataTexture(loader, "/map/cover.png", anisotropy) },
