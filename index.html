@@ -27,6 +27,34 @@
       <div class="hud-bar"><div id="hud-bar"></div></div>
       <div id="hud-goal" class="hud-goal"></div>
     </section>
+    <button id="compass" class="compass" title="Компас — клик: северът нагоре">
+      <svg viewBox="0 0 100 100" width="96" height="96" aria-hidden="true">
+        <circle cx="50" cy="50" r="47" class="compass-bg" />
+        <g id="compass-rose">
+          <circle cx="50" cy="50" r="40" class="compass-ring" />
+          <g class="compass-ticks">
+            <line x1="50" y1="10" x2="50" y2="16" />
+            <line x1="90" y1="50" x2="84" y2="50" />
+            <line x1="50" y1="90" x2="50" y2="84" />
+            <line x1="10" y1="50" x2="16" y2="50" />
+            <line x1="78.3" y1="21.7" x2="75.5" y2="24.5" />
+            <line x1="78.3" y1="78.3" x2="75.5" y2="75.5" />
+            <line x1="21.7" y1="78.3" x2="24.5" y2="75.5" />
+            <line x1="21.7" y1="21.7" x2="24.5" y2="24.5" />
+          </g>
+          <text x="50" y="25" class="compass-n">С</text>
+          <text x="74" y="51">И</text>
+          <text x="50" y="77">Ю</text>
+          <text x="26" y="51">З</text>
+        </g>
+        <g id="compass-needle">
+          <polygon points="50,18 56,50 50,45 44,50" class="needle-front" />
+          <polygon points="50,82 55,50 50,55 45,50" class="needle-back" />
+        </g>
+        <circle cx="50" cy="50" r="3.5" class="compass-pin" />
+      </svg>
+      <span id="compass-text" class="compass-text"></span>
+    </button>
     <div id="toasts" class="toasts" aria-live="polite"></div>
     <section class="timeline" aria-label="Таймлайн">
       <div class="timeline-head"><b id="year-label"></b> · <span id="era-label"></span></div>

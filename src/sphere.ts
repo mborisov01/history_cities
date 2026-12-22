@@ -381,6 +381,49 @@ function eyeUp(out: THREE.Vector3) {
 }
 
 /** Мести фокуса по сферата: по `along` на `angle` радиана (посоката се пренася заедно с него). */
+// ---------- Компас ----------
+
+const compass = document.getElementById("compass")!;
+const compassRose = document.getElementById("compass-rose")!;
+const compassNeedle = document.getElementById("compass-needle")!;
+const compassText = document.getElementById("compass-text")!;
+const DIRECTIONS = ["С", "СИ", "И", "ЮИ", "Ю", "ЮЗ", "З", "СЗ"];
+const compassLetters = [...compassRose.querySelectorAll("text")];
+
+/**
+ * Азимут (в градуси, по часовниковата стрелка от севера) на допирателен вектор `dir` в точка `at`.
+ * Връща null на самия полюс, където посоките не са определени.
+ */
+function bearingOf(at: THREE.Vector3, dir: THREE.Vector3) {
+  const east = new THREE.Vector3(0, 1, 0).cross(at);
+  if (east.lengthSq() < 1e-10) return null;
+  east.normalize();
+  const north = new THREE.Vector3().crossVectors(at, east);
+  return (THREE.MathUtils.radToDeg(Math.atan2(dir.dot(east), dir.dot(north))) + 360) % 360;
+}
+
+function updateCompass() {
+  updateViewVectors();
+  const view = bearingOf(focus, viewForward); // накъде е "нагоре" на екрана
+  const heading = bearingOf(walker.position, walker.heading); // накъде гледа човечето
+  if (view !== null) {
+    compassRose.setAttribute("transform", `rotate(${-view} 50 50)`);
+    // буквите се движат с розата, но остават изправени
+    for (const t of compassLetters) t.setAttribute("transform", `rotate(${view} ${t.getAttribute("x")} ${t.getAttribute("y")})`);
+  }
+  if (view !== null && heading !== null) compassNeedle.setAttribute("transform", `rotate(${heading - view} 50 50)`);
+  compassText.textContent = heading === null ? "полюс" : `${DIRECTIONS[Math.round(heading / 45) % 8]} · ${Math.round(heading)}°`;
+}
+
+// Клик върху компаса: северът нагоре на екрана.
+compass.addEventListener("click", () => {
+  const headingBearing = bearingOf(focus, focusHeading);
+  if (headingBearing === null) return;
+  // viewForward = focusHeading, завъртян на yaw по часовниковата стрелка → азимут = heading + yaw
+  yaw = THREE.MathUtils.degToRad(-headingBearing);
+  smoothCamera();
+});
+
 function moveFocus(along: THREE.Vector3, angle: number) {
   const axis = new THREE.Vector3().crossVectors(focus, along).normalize();
   if (!Number.isFinite(axis.x) || axis.lengthSq() === 0) return;
@@ -494,6 +537,7 @@ function frame(time: number) {
     camera.up.copy(upTarget);
   }
   camera.lookAt(lookTarget);
+  updateCompass();
 
   renderer.render(scene, camera);
   requestAnimationFrame(frame);
