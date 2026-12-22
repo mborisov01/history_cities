@@ -4,7 +4,7 @@ import * as THREE from "three";
 import type { City } from "./cities";
 
 const EARTH_RADIUS_KM = 6371;
-export const CITY_SQUARE_KM = 12; // Микена и Тиринт са на ~15 км един от друг
+export const CITY_SQUARE_KM = 30; // където квадратчетата се застъпват (Микена/Тиринт), печели по-близкият град
 
 type CityMarker = {
   city: City;
@@ -68,6 +68,7 @@ export class CityLayer {
   private era = -1; // -1 = всички епохи
   private normalTex = squareTexture("rgba(214, 158, 46, 0.85)", "#5a3a10");
   private activeTex = squareTexture("rgba(255, 214, 90, 0.95)", "#c0392b");
+  private visitedTex = squareTexture("rgba(110, 190, 90, 0.85)", "#1f4d14");
 
   /** worldScale — мащабът на групата, в която ще бъде `group` (заради надписите). */
   constructor(cities: City[], worldScale = 1) {
@@ -98,19 +99,24 @@ export class CityLayer {
     }
   }
 
-  /** Град, в чието квадратче е точката (или null). */
+  /** Град, в чието квадратче е точката (или null); при застъпване — най-близкият. */
   private cityAt(p: THREE.Vector3) {
     const half = CITY_SQUARE_KM / 2;
     const d = new THREE.Vector3();
+    let best: City | null = null;
+    let bestDist = Infinity;
     for (const m of this.markers) {
       if (!this.isShown(m.city)) continue;
       if (p.dot(m.center) < 0.99) continue; // далеч (> ~900 км)
       d.subVectors(p, m.center);
       const e = d.dot(m.east) * EARTH_RADIUS_KM;
       const n = d.dot(m.north) * EARTH_RADIUS_KM;
-      if (Math.abs(e) <= half && Math.abs(n) <= half) return m.city;
+      if (Math.abs(e) <= half && Math.abs(n) <= half && e * e + n * n < bestDist) {
+        best = m.city;
+        bestDist = e * e + n * n;
+      }
     }
-    return null;
+    return best;
   }
 
   /**
@@ -130,6 +136,10 @@ export class CityLayer {
   }
 
   /** Показва само градовете от дадена епоха (индекс в ERAS; -1 = всички). */
+  get currentEra() {
+    return this.era;
+  }
+
   setEra(era: number) {
     this.era = era;
     for (const m of this.markers) m.square.visible = this.isShown(m.city);
@@ -148,10 +158,11 @@ export class CityLayer {
    * Маркира активния град; надписите се показват, когато камерата е достатъчно ниско
    * и градът не е зад хоризонта. cameraPos е в единици на единичната сфера.
    */
-  update(active: City | null, cameraPos: THREE.Vector3) {
+  update(active: City | null, cameraPos: THREE.Vector3, isVisited: (city: City) => boolean) {
     const altitudeKm = (cameraPos.length() - 1) * EARTH_RADIUS_KM;
     for (const m of this.markers) {
-      (m.square.material as THREE.MeshBasicMaterial).map = m.city === active ? this.activeTex : this.normalTex;
+      (m.square.material as THREE.MeshBasicMaterial).map =
+        m.city === active ? this.activeTex : isVisited(m.city) ? this.visitedTex : this.normalTex;
       // точка от сферата се вижда от камерата, ако е пред допирателната равнина: p · C > 1
       m.label.visible = this.isShown(m.city) && altitudeKm < 9000 && m.center.dot(cameraPos) > 1.0005;
     }

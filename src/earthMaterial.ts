@@ -207,9 +207,13 @@ function loadDataTexture(loader: THREE.TextureLoader, url: string, anisotropy: n
   return t;
 }
 
-/** Сфера с радиус 1 и собствено оцветяване. Ориентация: дължина 0° към +Z, изток към +X, север към +Y. */
-export function createEarthMesh(renderer: THREE.WebGLRenderer) {
-  const loader = new THREE.TextureLoader();
+/**
+ * Сфера с радиус 1 и собствено оцветяване. Ориентация: дължина 0° към +Z, изток към +X, север към +Y.
+ * onReady се вика, когато всички данни (текстури) са заредени.
+ */
+export function createEarthMesh(renderer: THREE.WebGLRenderer, onReady?: () => void) {
+  const manager = new THREE.LoadingManager(onReady);
+  const loader = new THREE.TextureLoader(manager);
   const anisotropy = renderer.capabilities.getMaxAnisotropy();
   const material = new THREE.ShaderMaterial({
     vertexShader,

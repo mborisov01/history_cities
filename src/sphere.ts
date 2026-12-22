@@ -5,6 +5,7 @@ import { createEarthMesh } from "./earthMaterial";
 import { CITIES, ERAS, formatYear, type City } from "./cities";
 import { CityLayer, latLonToVec } from "./cityLayer";
 import { Walker, type WalkInput } from "./walker";
+import { MOUNTS, Progress, type GameEvent } from "./game";
 
 const viewport = document.getElementById("viewport")!;
 const followBox = document.getElementById("follow") as HTMLInputElement;
@@ -48,7 +49,8 @@ scene.add(unitWorld);
 // ---------- Земята ----------
 
 // Повърхността: собствено оцветяване в шейдър (src/earthMaterial.ts) — не се пикселизира при приближаване.
-unitWorld.add(createEarthMesh(renderer));
+// Когато картата се зареди, започва спускането от целия глобус към човечето.
+unitWorld.add(createEarthMesh(renderer, () => startIntro()));
 
 // От three-globe ползваме само атмосферата (сиянието по ръба).
 const globe = new ThreeGlobe({ animateIn: false })
@@ -91,16 +93,56 @@ function toLatLon(v: THREE.Vector3) {
 // ---------- Човечето ----------
 
 const PERSON_HEIGHT = 10 / EARTH_RADIUS_KM; // 10 км
-const WALK_SPEED = 500 / EARTH_RADIUS_KM; // 500 км/с (в радиани/сек по повърхността)
-// Начало: София, или ?start=ШИРИНА,ДЪЛЖИНА в адреса (напр. ?start=31.5,45.6)
+// Начало: Месопотамия, между Урук и Ур — или ?start=ШИРИНА,ДЪЛЖИНА в адреса (напр. ?start=42.7,23.32)
 const START = (() => {
   const [lat, lon] = (new URLSearchParams(location.search).get("start") ?? "").split(",").map(Number);
-  return Number.isFinite(lat) && Number.isFinite(lon) ? { lat, lon } : { lat: 42.7, lon: 23.32 };
+  return Number.isFinite(lat) && Number.isFinite(lon) ? { lat, lon } : { lat: 31.15, lon: 45.85 };
 })();
 
+const progress = new Progress();
 const walker = new Walker(PERSON_HEIGHT);
 walker.placeAt(latLonToVec(START.lat, START.lon));
+walker.setMount(progress.mount);
 unitWorld.add(walker.object);
+
+// ---------- Табло: животно, XP, скорост, следваща цел; съобщения ----------
+
+const hudIcon = document.getElementById("hud-icon")!;
+const hudMount = document.getElementById("hud-mount")!;
+const hudXp = document.getElementById("hud-xp")!;
+const hudSpeed = document.getElementById("hud-speed")!;
+const hudCities = document.getElementById("hud-cities")!;
+const hudGoal = document.getElementById("hud-goal")!;
+const hudBar = document.getElementById("hud-bar")!;
+const toasts = document.getElementById("toasts")!;
+
+function updateHud() {
+  const m = MOUNTS[progress.mount];
+  hudIcon.textContent = m.icon;
+  hudMount.textContent = m.name;
+  hudXp.textContent = String(progress.xp);
+  hudSpeed.textContent = `${Math.round(progress.speedKmS)} км/с`;
+  hudCities.textContent = String(progress.visitedCount);
+  hudGoal.textContent = progress.nextGoal;
+  hudBar.style.width = `${Math.round(progress.goalProgress * 100)}%`;
+}
+
+function toast(event: GameEvent) {
+  const el = document.createElement("div");
+  el.className = `toast ${event.kind}`;
+  el.textContent = event.text;
+  toasts.append(el);
+  setTimeout(() => el.classList.add("hide"), event.kind === "mount" ? 4500 : 2600);
+  setTimeout(() => el.remove(), event.kind === "mount" ? 5200 : 3300);
+}
+
+document.getElementById("hud-reset")!.addEventListener("click", () => {
+  if (!confirm("Да започнем ли играта отначало? XP и животните ще се загубят.")) return;
+  progress.reset();
+  walker.setMount(progress.mount);
+  updateHud();
+});
+updateHud();
 
 // ---------- Древните градове ----------
 
@@ -181,10 +223,21 @@ const previousPosition = walker.position.clone();
 
 function updateCities() {
   const stepped = cityLayer.cityOnPath(previousPosition, walker.position);
+  if (stepped) {
+    const era = cityLayer.currentEra;
+    const events = progress.visit(stepped, era, ERAS[era].name);
+    if (events.length) {
+      events.forEach(toast);
+      walker.setMount(progress.mount);
+      updateHud();
+    }
+  }
   if (stepped !== dismissedCity) dismissedCity = null;
   if (stepped && stepped !== openCity && stepped !== dismissedCity) showPopup(stepped);
   if (openCity && CityLayer.distanceKm(walker.position, openCity) > CLOSE_AFTER_KM) showPopup(null);
-  cityLayer.update(openCity, cameraUnit.copy(camera.position).divideScalar(R));
+  cityLayer.update(openCity, cameraUnit.copy(camera.position).divideScalar(R), (city) =>
+    progress.hasVisited(city, cityLayer.currentEra),
+  );
   previousPosition.copy(walker.position);
 }
 const cameraUnit = new THREE.Vector3();
@@ -220,7 +273,14 @@ const CONTROL_KEYS = ["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "KeyW",
 window.addEventListener("keydown", (e) => {
   if (CONTROL_KEYS.includes(e.code)) {
     e.preventDefault();
-    followBox.checked = true; // ходенето връща камерата при човечето
+    setFollow(true); // ходенето връща камерата при човечето
+    if (introPending) {
+      // нетърпелив играч: прескачаме спускането (плавно)
+      stopIntro();
+      altitudeGoal = PLAY_ALTITUDE;
+      tilt = DEFAULT_TILT;
+      smoothCamera();
+    }
   }
   keys.add(e.code);
 });
@@ -261,9 +321,38 @@ const MAX_TILT = THREE.MathUtils.degToRad(85);
 const DEFAULT_TILT = THREE.MathUtils.degToRad(35);
 const MIN_ALTITUDE = 30 / EARTH_RADIUS_KM;
 const MAX_ALTITUDE = 4;
-let tilt = DEFAULT_TILT;
+const PLAY_ALTITUDE = 400 / EARTH_RADIUS_KM; // височина при игра: ~400 км
+const INTRO_ALTITUDE = 3.2; // в началото се вижда цялото кълбо
+const INTRO_DELAY_MS = 700;
+const INTRO_DURATION_MS = 3500;
+let tilt = 0;
 let yaw = 0;
-let altitude = 750 / EARTH_RADIUS_KM; // височина на камерата: ~750 км
+let altitude = INTRO_ALTITUDE;
+let altitudeGoal = INTRO_ALTITUDE; // колелцето мени целта, а височината плавно я следва
+// Плавен преход на камерата (при връщане към човечето); иначе камерата стои точно на мястото си,
+// за да не изостава при бързо яздене.
+let smoothUntil = 0;
+const smoothCamera = () => (smoothUntil = performance.now() + 1200);
+// Начално спускане от целия глобус до човечето (след като картата се зареди);
+// спира, ако потребителят се намеси.
+let introStart: number | null = null;
+let introPending = true;
+function startIntro() {
+  if (introPending) introStart = performance.now() + INTRO_DELAY_MS;
+}
+const stopIntro = () => {
+  introStart = null;
+  introPending = false;
+};
+
+function updateIntro(now: number) {
+  if (introStart === null) return;
+  const t = THREE.MathUtils.clamp((now - introStart) / INTRO_DURATION_MS, 0, 1);
+  const e = t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2; // плавно начало и край
+  altitude = altitudeGoal = Math.exp(THREE.MathUtils.lerp(Math.log(INTRO_ALTITUDE), Math.log(PLAY_ALTITUDE), e));
+  tilt = THREE.MathUtils.lerp(0, DEFAULT_TILT, e);
+  if (t >= 1) stopIntro();
+}
 const focus = walker.position.clone(); // точката, към която гледаме
 const focusHeading = walker.heading.clone(); // "напред" при yaw = 0 (допирателен вектор)
 const lookTarget = new THREE.Vector3(); // плавно следва focus (в мащаба на сцената)
@@ -301,6 +390,7 @@ function moveFocus(along: THREE.Vector3, angle: number) {
 }
 
 function setFollow(on: boolean) {
+  if (on && !followBox.checked) smoothCamera();
   followBox.checked = on;
 }
 followBox.addEventListener("change", () => setFollow(followBox.checked));
@@ -310,6 +400,7 @@ const canvas = renderer.domElement;
 canvas.addEventListener("contextmenu", (e) => e.preventDefault());
 canvas.addEventListener("pointerdown", (e) => {
   if (e.button !== 0 && e.button !== 2) return;
+  stopIntro();
   drag = { button: e.button, x: e.clientX, y: e.clientY };
   canvas.setPointerCapture(e.pointerId);
   if (e.button === 0) canvas.style.cursor = "grabbing";
@@ -351,7 +442,8 @@ canvas.addEventListener(
   "wheel",
   (e) => {
     e.preventDefault();
-    altitude = THREE.MathUtils.clamp(altitude * Math.exp(e.deltaY * 0.001), MIN_ALTITUDE, MAX_ALTITUDE);
+    stopIntro();
+    altitudeGoal = THREE.MathUtils.clamp(altitudeGoal * Math.exp(e.deltaY * 0.001), MIN_ALTITUDE, MAX_ALTITUDE);
   },
   { passive: false },
 );
@@ -368,26 +460,39 @@ function frame(time: number) {
   const dt = Math.min((time - lastTime) / 1000, 0.1);
   lastTime = time;
 
-  walker.update(dt, readInput(), WALK_SPEED);
+  updateIntro(time);
+  walker.update(dt, readInput(), progress.speedKmS / EARTH_RADIUS_KM);
   updateCities();
 
   // Маркерът се показва, когато човечето е под ~15 px на екрана.
   walkerWorld.copy(walker.position).multiplyScalar(R);
   const distToWalker = camera.position.distanceTo(walkerWorld) / R;
   const fov = THREE.MathUtils.degToRad(camera.fov);
-  const personPx = (PERSON_HEIGHT / (2 * distToWalker * Math.tan(fov / 2))) * viewport.clientHeight;
+  const figureHeight = PERSON_HEIGHT * walker.heightFactor;
+  const personPx = (figureHeight / (2 * distToWalker * Math.tan(fov / 2))) * viewport.clientHeight;
   marker.visible = personPx < 15;
-  marker.position.copy(walker.position).multiplyScalar(R * (1 + PERSON_HEIGHT * 1.3));
+  marker.position.copy(walker.position).multiplyScalar(R * (1 + figureHeight * 1.3));
   updateWhere();
 
   if (followBox.checked) {
     focus.copy(walker.position);
     focusHeading.copy(walker.heading);
   }
-  const t = 1 - Math.pow(0.0005, dt); // плавно догонване
-  camera.position.lerp(eyePosition(eye), t);
-  lookTarget.lerp(focusWorld.copy(focus).multiplyScalar(R), t);
-  camera.up.lerp(eyeUp(upTarget), t).normalize();
+  // височината плавно следва колелцето (в логаритмичен мащаб)
+  altitude = Math.exp(THREE.MathUtils.lerp(Math.log(altitude), Math.log(altitudeGoal), 1 - Math.pow(0.002, dt)));
+  eyePosition(eye);
+  focusWorld.copy(focus).multiplyScalar(R);
+  eyeUp(upTarget);
+  if (time < smoothUntil) {
+    const t = 1 - Math.pow(0.0005, dt); // плавно догонване при преход
+    camera.position.lerp(eye, t);
+    lookTarget.lerp(focusWorld, t);
+    camera.up.lerp(upTarget, t).normalize();
+  } else {
+    camera.position.copy(eye);
+    lookTarget.copy(focusWorld);
+    camera.up.copy(upTarget);
+  }
   camera.lookAt(lookTarget);
 
   renderer.render(scene, camera);
