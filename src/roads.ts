@@ -1,20 +1,23 @@
 // Пътна мрежа, която се развива с епохите.
 //
 // Мрежата се строи автоматично от градовете на всяка епоха: минимално покриващо дърво (за да са свързани
-// градовете на един континент) плюс връзки до най-близките съседи. Път има само ако минава по суша.
+// градовете на един континент) плюс връзки до най-близките съседи. Всеки път се търси с A* по суша
+// (pathfind.ts) — заобикаля планините и водата и криволичи по долините.
 // Всеки път е разделен на отсечки от ~10 км; изминатите стават зелени (както посетените градове).
 
 import * as THREE from "three";
 import type { City } from "./cities";
 import { latLonToVec } from "./cityLayer";
+import { findPath, type CostGrid, type PathResult } from "./pathfind";
 
 const EARTH_RADIUS_KM = 6371;
 const CHUNK_KM = 10; // дължина на отсечка (за оцветяване на изминатото)
-const SAMPLE_KM = 15; // стъпка при проверка дали пътят е по суша
 const SNAP_KM = 7; // на какво разстояние от пътя се брои, че си на него
-const MST_MAX_KM = 2500; // най-дълъг път в дървото
-const NEIGHBOR_MAX_KM = 900; // най-дълъг допълнителен път до съсед
+const MAX_KM = 2500; // най-далечен съсед, към когото се търси път
+const CANDIDATES = 5; // към колко най-близки съседа търсим път
+const NEIGHBOR_MAX_KM = 900; // допълнителни пътища (извън дървото) — само до близки съседи
 const NEIGHBORS = 2;
+const MAX_DETOUR = 3; // допълнителен път само ако не е над 3 пъти по-дълъг от правата линия
 
 /** Как изглеждат пътищата и колко ускоряват според епохата (индекс в ERAS). */
 export const ROAD_STYLES = [
@@ -28,85 +31,87 @@ export const roadStyle = (era: number) => ROAD_STYLES.find((s) => era <= s.upToE
 const VISITED_COLOR = new THREE.Color("#4fb83f");
 
 export type Road = {
-  key: string; // "ГрадА|ГрадБ" (по азбучен ред) — общ за всички епохи, в които има такъв път
+  key: string; // "ГрадА~ГрадБ" (по азбучен ред) — общ за всички епохи, в които има такъв път
   a: City;
   b: City;
   km: number;
-  points: THREE.Vector3[]; // точки по големия кръг, на единичната сфера (chunks + 1)
+  points: THREE.Vector3[]; // по маршрута, през ~10 км, на единичната сфера (chunks + 1)
   center: THREE.Vector3;
-  halfAngle: number; // половината дължина в радиани (за бързо отхвърляне)
+  radius: number; // ъгъл от center до най-далечната точка (за бързо отхвърляне)
 };
 
-function greatCircle(a: THREE.Vector3, b: THREE.Vector3, steps: number) {
-  const pts: THREE.Vector3[] = [];
-  const angle = a.angleTo(b);
-  const s = Math.sin(angle);
-  for (let i = 0; i <= steps; i++) {
-    const t = i / steps;
-    if (s < 1e-9) pts.push(a.clone());
-    else pts.push(a.clone().multiplyScalar(Math.sin((1 - t) * angle) / s).addScaledVector(b, Math.sin(t * angle) / s));
+/** Пренарежда начупена линия в точки през равни разстояния (~CHUNK_KM). */
+function resample(points: THREE.Vector3[]) {
+  const lengths = [0];
+  for (let i = 1; i < points.length; i++) lengths.push(lengths[i - 1] + points[i - 1].angleTo(points[i]));
+  const total = lengths[lengths.length - 1];
+  const n = Math.max(1, Math.round((total * EARTH_RADIUS_KM) / CHUNK_KM));
+  const out: THREE.Vector3[] = [];
+  let seg = 0;
+  for (let k = 0; k <= n; k++) {
+    const d = (k / n) * total;
+    while (seg < points.length - 2 && lengths[seg + 1] < d) seg++;
+    const span = lengths[seg + 1] - lengths[seg] || 1;
+    const t = Math.min(1, Math.max(0, (d - lengths[seg]) / span));
+    out.push(points[seg].clone().lerp(points[seg + 1], t).normalize());
   }
-  return pts;
+  return { points: out, km: total * EARTH_RADIUS_KM };
 }
 
-/** Пътят върви ли по суша? Позволява само кратки участъци вода (проливи, реки). */
-function overLand(a: THREE.Vector3, b: THREE.Vector3, km: number, isWater: (p: THREE.Vector3) => boolean) {
-  const steps = Math.max(2, Math.ceil(km / SAMPLE_KM));
-  let run = 0;
-  for (const p of greatCircle(a, b, steps)) {
-    run = isWater(p) ? run + 1 : 0;
-    if (run > 2) return false; // над ~30 км вода
-  }
-  return true;
+// Пътят между два града не зависи от епохата — пазим го (търсенето е скъпо).
+const pathCache = new Map<string, PathResult | null>();
+function pathBetween(grid: CostGrid, a: City, b: City) {
+  const key = `${a.name}~${b.name}`;
+  if (!pathCache.has(key)) pathCache.set(key, findPath(grid, [a.lat, a.lon], [b.lat, b.lon]));
+  return pathCache.get(key)!;
 }
 
 /** Пътната мрежа на една епоха. */
-export function buildRoadNetwork(cities: City[], isWater: (p: THREE.Vector3) => boolean): Road[] {
-  const pos = cities.map((c) => latLonToVec(c.lat, c.lon));
-  const pairs: { i: number; j: number; km: number }[] = [];
-  for (let i = 0; i < cities.length; i++) {
-    for (let j = i + 1; j < cities.length; j++) {
-      const km = pos[i].angleTo(pos[j]) * EARTH_RADIUS_KM;
-      if (km <= MST_MAX_KM) pairs.push({ i, j, km });
+export function buildRoadNetwork(cities: City[], grid: CostGrid): Road[] {
+  const sorted = [...cities].sort((x, y) => (x.name < y.name ? -1 : 1)); // a < b по азбучен ред
+  const pos = sorted.map((c) => latLonToVec(c.lat, c.lon));
+  const km = (i: number, j: number) => pos[i].angleTo(pos[j]) * EARTH_RADIUS_KM;
+
+  // кандидати: най-близките съседи на всеки град
+  const pairs = new Map<string, { i: number; j: number; km: number; path: PathResult | null }>();
+  for (let i = 0; i < sorted.length; i++) {
+    const near = sorted
+      .map((_, j) => ({ j, d: km(i, j) }))
+      .filter((x) => x.j !== i && x.d <= MAX_KM)
+      .sort((x, y) => x.d - y.d)
+      .slice(0, CANDIDATES);
+    for (const { j, d } of near) {
+      const [a, b] = i < j ? [i, j] : [j, i];
+      const k = `${a},${b}`;
+      if (!pairs.has(k)) pairs.set(k, { i: a, j: b, km: d, path: pathBetween(grid, sorted[a], sorted[b]) });
     }
   }
-  pairs.sort((x, y) => x.km - y.km);
-  const land = new Map<string, boolean>();
-  const isLandPair = (i: number, j: number, km: number) => {
-    const k = `${i},${j}`;
-    if (!land.has(k)) land.set(k, overLand(pos[i], pos[j], km, isWater));
-    return land.get(k)!;
-  };
+  const usable = [...pairs.values()].filter((p) => p.path);
 
-  // Минимално покриващо дърво (Крускал) — свързва градовете на всеки континент.
-  const parent = cities.map((_, i) => i);
+  // Минимално покриващо дърво (Крускал) по цената на пътя — свързва градовете на всеки континент.
+  const parent = sorted.map((_, i) => i);
   const find = (x: number): number => (parent[x] === x ? x : (parent[x] = find(parent[x])));
   const chosen = new Set<string>();
-  for (const { i, j, km } of pairs) {
-    if (find(i) === find(j) || !isLandPair(i, j, km)) continue;
-    parent[find(i)] = find(j);
-    chosen.add(`${i},${j}`);
+  for (const p of [...usable].sort((x, y) => x.path!.cost - y.path!.cost)) {
+    if (find(p.i) === find(p.j)) continue;
+    parent[find(p.i)] = find(p.j);
+    chosen.add(`${p.i},${p.j}`);
   }
   // Допълнителни пътища до най-близките съседи — мрежата не е само дърво.
-  for (let i = 0; i < cities.length; i++) {
-    const near = pairs.filter((p) => (p.i === i || p.j === i) && p.km <= NEIGHBOR_MAX_KM).slice(0, NEIGHBORS);
-    for (const p of near) if (isLandPair(p.i, p.j, p.km)) chosen.add(`${p.i},${p.j}`);
+  for (let i = 0; i < sorted.length; i++) {
+    usable
+      .filter((p) => (p.i === i || p.j === i) && p.km <= NEIGHBOR_MAX_KM && p.path!.cost <= p.km * MAX_DETOUR)
+      .sort((x, y) => x.km - y.km)
+      .slice(0, NEIGHBORS)
+      .forEach((p) => chosen.add(`${p.i},${p.j}`));
   }
 
   return [...chosen].map((k) => {
-    const [i, j] = k.split(",").map(Number);
-    const [a, b] = cities[i].name < cities[j].name ? [i, j] : [j, i];
-    const km = pos[a].angleTo(pos[b]) * EARTH_RADIUS_KM;
-    const points = greatCircle(pos[a], pos[b], Math.max(1, Math.round(km / CHUNK_KM)));
-    return {
-      key: `${cities[a].name}|${cities[b].name}`,
-      a: cities[a],
-      b: cities[b],
-      km,
-      points,
-      center: pos[a].clone().add(pos[b]).normalize(),
-      halfAngle: pos[a].angleTo(pos[b]) / 2,
-    };
+    const p = pairs.get(k)!;
+    const route = resample(p.path!.points.map(([lat, lon]) => latLonToVec(lat, lon)));
+    const center = route.points.reduce((acc, v) => acc.add(v), new THREE.Vector3()).normalize();
+    const radius = Math.max(...route.points.map((v) => v.angleTo(center)));
+    return { key: `${sorted[p.i].name}~${sorted[p.j].name}`, a: sorted[p.i], b: sorted[p.j], km: route.km, points: route.points, center, radius };
   });
 }
 
@@ -200,7 +205,7 @@ export class RoadLayer {
     const seg = new THREE.Line3();
     const closest = new THREE.Vector3();
     for (const road of this.roads) {
-      if (p.angleTo(road.center) > road.halfAngle + snap * 2) continue;
+      if (p.angleTo(road.center) > road.radius + snap * 2) continue;
       for (let k = 0; k < road.points.length - 1; k++) {
         seg.set(road.points[k], road.points[k + 1]);
         seg.closestPointToPoint(p, true, closest);

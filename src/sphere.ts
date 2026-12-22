@@ -5,8 +5,20 @@ import { createEarthMesh } from "./earthMaterial";
 import { CITIES, ERAS, formatYear, type City } from "./cities";
 import { CityLayer, latLonToVec } from "./cityLayer";
 import { Walker, type WalkInput } from "./walker";
-import { KNOWLEDGE_TO_UNLOCK, Progress, TERRAIN_NAMES, TRANSPORT, type GameEvent, type TransportKind } from "./game";
-import { loadTerrain, terrainAt, type TerrainKind } from "./terrain";
+import {
+  KNOWLEDGE_TO_UNLOCK,
+  Progress,
+  SHOP,
+  TERRAIN_NAMES,
+  TRANSPORT,
+  hasMerchant,
+  usesSupplies,
+  type GameEvent,
+  type ShopItem,
+  type TransportKind,
+} from "./game";
+import { elevationAt, isIceAt, loadTerrain, terrainAt, type TerrainKind } from "./terrain";
+import { buildCostGrid, type CostGrid } from "./pathfind";
 import { makeQuest, makeQuiz, type Quiz } from "./quests";
 import { Guide } from "./guide";
 import { buildRoadNetwork, RoadLayer, roadStyle, type Road } from "./roads";
@@ -122,7 +134,8 @@ const progress = new Progress();
 const walker = new Walker(PERSON_HEIGHT);
 walker.placeAt(latLonToVec(START.lat, START.lon));
 unitWorld.add(walker.object);
-loadTerrain(); // терен под човечето (пустиня, гора, планина…) — влияе на скоростта
+// Терен под човечето (пустиня, гора, планина…) — влияе на скоростта; от него се строят и пътищата.
+const terrainReady = loadTerrain();
 
 // Състояние за текущия кадър: с какво се движи и по какъв терен.
 let transportNow: TransportKind = "foot";
@@ -144,6 +157,7 @@ const hud = {
   knowledge: $("hud-knowledge"),
   kbar: $("hud-kbar"),
   quest: $("hud-quest"),
+  inventory: $("hud-inventory"),
 };
 const toasts = $("toasts");
 
@@ -162,6 +176,15 @@ function updateHud() {
   setText(hud.terrain, `${where}${factor !== 1 ? ` ×${factor}` : ""}`);
   hud.terrain.className = `hud-terrain${factor > 1 ? " good" : factor < 1 ? " bad" : ""}`;
   setText(hud.xp, String(progress.xp));
+  const water = Math.ceil(progress.water);
+  const food = Math.ceil(progress.food);
+  const thirsty = water <= 0 && terrainNow === "desert" && usesSupplies(transportNow);
+  const hungry = food <= 0 && usesSupplies(transportNow);
+  setText(
+    hud.inventory,
+    `🪙 ${progress.gold}   💧 ${water}   🍞 ${food}   🧗 ${progress.gear ? "✓" : "—"}${hungry ? "   · гладен ×0.5" : ""}${thirsty ? "   · жаден ×0.4" : ""}`,
+  );
+  hud.inventory.classList.toggle("warn", hungry || thirsty);
   setText(hud.speed, `${Math.round(speedNowKmS)} км/с`);
   setText(hud.cities, String(progress.visitedCount));
   setText(hud.goal, progress.nextGoal);
@@ -260,12 +283,19 @@ function portAt(p: THREE.Vector3) {
 const roadLayer = new RoadLayer(progress.roads);
 unitWorld.add(roadLayer.group);
 const roadNetworks = new Map<number, Road[]>();
+let costGrid: CostGrid | null = null; // цена на преминаване (за търсене на път) — след като се зареди релефът
 function showRoads(era: number) {
-  if (!roadNetworks.has(era)) {
-    roadNetworks.set(era, buildRoadNetwork(CITIES.filter((c) => c.eras.includes(era)), isWaterAt));
+  if (!costGrid) {
+    roadLayer.show([], era);
+    return;
   }
+  if (!roadNetworks.has(era)) roadNetworks.set(era, buildRoadNetwork(CITIES.filter((c) => c.eras.includes(era)), costGrid));
   roadLayer.show(roadNetworks.get(era)!, era);
 }
+terrainReady.then(() => {
+  costGrid = buildCostGrid((lat, lon) => mask.at(lat, lon) === OCEAN, elevationAt, isIceAt);
+  showRoads(cityLayer.currentEra);
+});
 
 /** На кораб ли е (по вода може само с кораб — качва се и слиза на пристанище). */
 let onWater = isWaterAt(walker.position);
@@ -308,6 +338,21 @@ function moveWalker(dt: number) {
   const r = !onWater && transportNow !== "plane" ? roadLayer.roadAt(walker.position) : null;
   roadNow = r?.road ?? null;
   if (r?.changed) progress.saveSoon();
+
+  if (!onWater && usesSupplies(transportNow)) {
+    // планини: без екипировка не се влиза в тях (освен по път)
+    const here = toLatLon(walker.position);
+    const was = toLatLon(before);
+    if (!progress.gear && !roadNow && terrainAt(here.lat, here.lon) === "mountain" && terrainAt(was.lat, was.lon) !== "mountain") {
+      walker.position.copy(before);
+      walker.heading.addScaledVector(before, -walker.heading.dot(before)).normalize();
+      hint("⛰️ Нужна е планинска екипировка (🧗 при търговец) — или върви по пътя");
+      return;
+    }
+    // запаси: храна по суша, вода в пустинята
+    const km = before.angleTo(walker.position) * EARTH_RADIUS_KM;
+    if (km > 0) showEvents(progress.consume(km, terrainNow === "desert"));
+  }
 }
 
 const popup = document.getElementById("city-popup")!;
@@ -329,6 +374,7 @@ function showPopup(city: City | null) {
   questOffer = null;
   renderQuiz(city);
   renderQuest(city);
+  renderShop(city);
   popup.scrollTop = 0;
 }
 
@@ -391,6 +437,37 @@ function renderQuest(city: City) {
   }
   text.textContent = `Търговец от ${city.name} моли да занесеш ${questOffer.item} до ${questOffer.to} (${questOffer.distanceKm} км). Награда: +${questOffer.reward} XP.`;
   accept.hidden = false;
+}
+
+/** Търговец в по-големите градове: вода, храна, планинска екипировка. */
+function renderShop(city: City) {
+  const section = q(".popup-section.shop");
+  section.hidden = !hasMerchant(city);
+  if (section.hidden) return;
+  const owned = (item: ShopItem) =>
+    item === "gear" ? (progress.gear ? "имаш" : "нямаш") : `у теб: ${Math.ceil(item === "water" ? progress.water : progress.food)}`;
+  q(".shop-gold").textContent = `Имаш ${progress.gold} 🪙`;
+  q(".shop-items").replaceChildren(
+    ...(Object.keys(SHOP) as ShopItem[]).map((item) => {
+      const it = SHOP[item];
+      const row = document.createElement("div");
+      row.className = "shop-item";
+      const label = document.createElement("div");
+      label.innerHTML = `<b>${it.icon} ${it.name}</b> <span class="shop-owned">(${owned(item)})</span><div class="shop-note">${it.note}</div>`;
+      const buy = document.createElement("button");
+      buy.className = "shop-buy";
+      buy.textContent = `${it.price} 🪙`;
+      buy.disabled = progress.gold < it.price || (item === "gear" && progress.gear);
+      buy.addEventListener("click", () => {
+        const error = progress.buy(item);
+        q(".shop-msg").textContent = error ?? `Купи: ${it.icon} ${it.name}`;
+        renderShop(city);
+        updateHud();
+      });
+      row.append(label, buy);
+      return row;
+    }),
+  );
 }
 
 q(".quest-accept").addEventListener("click", () => {
@@ -566,6 +643,7 @@ function updateTransport() {
   walker.setTransport(transportNow);
   const road = roadNow && transportNow !== "plane" ? roadStyle(cityLayer.currentEra).factor : 0;
   speedNowKmS = progress.speedKmS(transportNow, transportNow === "plane" ? null : terrainNow, road);
+  if (usesSupplies(transportNow) && !onWater) speedNowKmS *= progress.supplyFactor(terrainNow === "desert");
 }
 
 function updateWhere() {

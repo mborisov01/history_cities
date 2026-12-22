@@ -72,6 +72,36 @@ export const HORSE_ERAS = [2, 3];
 /** Колко верни отговора в най-новата отключена епоха отключват следващата. */
 export const KNOWLEDGE_TO_UNLOCK = 4;
 
+// ---------- Жълтици, запаси, търговци ----------
+
+export const GOLD_PER_QUEST = 10;
+export const START_GOLD = 10;
+export const START_SUPPLIES = 5;
+/** Изразходване: храна — по суша; вода — само в пустинята (км на единица). */
+export const FOOD_KM = 300;
+export const WATER_KM = 150;
+/** Без храна/вода си по-бавен. */
+export const HUNGRY_FACTOR = 0.5;
+export const THIRSTY_FACTOR = 0.4;
+
+export type ShopItem = "water" | "food" | "gear";
+export const SHOP: Record<ShopItem, { name: string; icon: string; price: number; note: string }> = {
+  water: { name: "Вода", icon: "💧", price: 2, note: `1 на ${WATER_KM} км в пустинята` },
+  food: { name: "Храна", icon: "🍞", price: 3, note: `1 на ${FOOD_KM} км по суша` },
+  gear: { name: "Планинска екипировка", icon: "🧗", price: 25, note: "за постоянно — минаваш през планините" },
+};
+
+/** Търговци има в по-големите градове: тези от списъка и градовете от поне 3 епохи. */
+const MERCHANT_CITIES = new Set([
+  "Урук", "Ур", "Мемфис", "Мохенджо-Даро", "Суза", // ранна бронзова
+  "Вавилон", "Библос", "Кносос", "Троя", "Мари", // средна бронзова
+  "Хатуса", "Микена", "Угарит", "Тир", "Ниневия", "Анянг", // късна бронзова
+]);
+export const hasMerchant = (city: City) => MERCHANT_CITIES.has(city.name) || city.eras.length >= 3;
+
+/** Животни и пеш харчат запаси; корабите и машините — не. */
+export const usesSupplies = (kind: TransportKind) => kind === "foot" || kind === "camel" || kind === "horse";
+
 /** Месопотамия: долините на Тигър и Ефрат (приблизително правоъгълник по ширина/дължина). */
 export function isMesopotamia(city: City) {
   return city.lat >= 29 && city.lat <= 37.5 && city.lon >= 38.5 && city.lon <= 48.5;
@@ -100,6 +130,10 @@ type Saved = {
   answers?: Record<string, boolean>;
   quest?: Quest | null;
   roads?: Record<string, number[]>;
+  gold?: number;
+  water?: number;
+  food?: number;
+  gear?: boolean;
 };
 
 const STORAGE_KEY = "history-cities:progress";
@@ -112,6 +146,12 @@ export class Progress {
   /** Най-новата отключена епоха (индекс в ERAS). */
   unlockedEra = 0;
   quest: Quest | null = null;
+  gold = START_GOLD;
+  /** Запаси (дробни — харчат се постепенно; показват се закръглени нагоре). */
+  water = START_SUPPLIES;
+  food = START_SUPPLIES;
+  /** Планинска екипировка. */
+  gear = false;
   private visits = new Set<string>(); // "град@епоха"
   private eras = new Set<number>();
   private mesopotamia = new Set<string>();
@@ -193,7 +233,8 @@ export class Progress {
     // доставка на задача
     if (this.quest && this.quest.to === city.name && this.quest.era === era) {
       this.xp += this.quest.reward;
-      events.push({ kind: "quest", text: `📦 Достави ${this.quest.item} в ${city.name} · +${this.quest.reward} XP` });
+      this.gold += GOLD_PER_QUEST;
+      events.push({ kind: "quest", text: `📦 Достави ${this.quest.item} в ${city.name} · +${this.quest.reward} XP · +${GOLD_PER_QUEST} 🪙` });
       this.quest = null;
     }
     const k = key(city, era);
@@ -268,6 +309,39 @@ export class Progress {
     this.save();
   }
 
+  // ---------- Търговия и запаси ----------
+
+  /** Купува от търговеца. Връща текст за грешка или null при успех. */
+  buy(item: ShopItem): string | null {
+    const { price } = SHOP[item];
+    if (item === "gear" && this.gear) return "Вече имаш планинска екипировка.";
+    if (this.gold < price) return `Нямаш достатъчно жълтици (трябват ${price} 🪙).`;
+    this.gold -= price;
+    if (item === "water") this.water += 1;
+    else if (item === "food") this.food += 1;
+    else this.gear = true;
+    this.save();
+    return null;
+  }
+
+  /** Изминати км по суша (с животно или пеш): харчи храна, а в пустинята — и вода. */
+  consume(km: number, inDesert: boolean) {
+    const hadFood = this.food > 0;
+    const hadWater = this.water > 0;
+    this.food = Math.max(0, this.food - km / FOOD_KM);
+    if (inDesert) this.water = Math.max(0, this.water - km / WATER_KM);
+    this.saveSoon();
+    const events: GameEvent[] = [];
+    if (hadFood && this.food === 0) events.push({ kind: "quest", text: "🍞 Свърши храната — гладен си и си по-бавен. Купи от търговец." });
+    if (hadWater && this.water === 0) events.push({ kind: "quest", text: "💧 Свърши водата — в пустинята си много по-бавен. Купи от търговец." });
+    return events;
+  }
+
+  /** Множител на скоростта от глад и жажда. */
+  supplyFactor(inDesert: boolean) {
+    return (this.food > 0 ? 1 : HUNGRY_FACTOR) * (inDesert && this.water <= 0 ? THIRSTY_FACTOR : 1);
+  }
+
   // ---------- Табло ----------
 
   /** Какво следва при животните. */
@@ -301,6 +375,10 @@ export class Progress {
     this.knowledge = {};
     this.answers = {};
     this.roads.clear();
+    this.gold = START_GOLD;
+    this.water = START_SUPPLIES;
+    this.food = START_SUPPLIES;
+    this.gear = false;
     this.save();
   }
 
@@ -317,6 +395,10 @@ export class Progress {
       answers: this.answers,
       quest: this.quest,
       roads: Object.fromEntries([...this.roads].map(([k, set]) => [k, [...set]])),
+      gold: this.gold,
+      water: this.water,
+      food: this.food,
+      gear: this.gear,
     };
     try {
       localStorage.setItem(STORAGE_KEY, JSON.stringify(data));
@@ -341,6 +423,10 @@ export class Progress {
       const q = data.quest;
       this.quest = q && CITIES.some((c) => c.name === q.to) ? q : null;
       for (const [k, chunks] of Object.entries(data.roads ?? {})) this.roads.set(k, new Set(chunks));
+      this.gold = data.gold ?? START_GOLD;
+      this.water = data.water ?? START_SUPPLIES;
+      this.food = data.food ?? START_SUPPLIES;
+      this.gear = !!data.gear;
     } catch {
       // повредени данни — започваме отначало
     }

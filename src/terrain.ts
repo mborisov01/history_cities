@@ -28,6 +28,21 @@ export async function loadTerrain() {
   [cover, terrain] = await Promise.all([loadPixels("/map/cover.png"), loadPixels("/map/terrain.png")]);
 }
 
+function offset(latDeg: number, lonDeg: number) {
+  const x = Math.min(W - 1, Math.max(0, Math.floor(((lonDeg + 180) / 360) * W)));
+  const y = Math.min(H - 1, Math.max(0, Math.floor(((90 - latDeg) / 180) * H)));
+  return (y * W + x) * 4;
+}
+
+/** Височина в метри (изгладена — върховете излизат по-ниски). */
+export function elevationAt(latDeg: number, lonDeg: number) {
+  return terrain ? terrain[offset(latDeg, lonDeg)] * METERS_PER_UNIT : 0;
+}
+
+export function isIceAt(latDeg: number, lonDeg: number) {
+  return terrain ? terrain[offset(latDeg, lonDeg) + 2] > 127 : false;
+}
+
 export function terrainAt(latDeg: number, lonDeg: number): TerrainKind {
   if (!cover || !terrain) return "grass";
   const x = Math.min(W - 1, Math.max(0, Math.floor(((lonDeg + 180) / 360) * W)));

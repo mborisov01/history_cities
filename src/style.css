@@ -751,3 +751,76 @@ canvas {
 .guide-dot.active {
   background: #ffd76a;
 }
+
+/* --- запаси и търговец --- */
+.hud-inventory {
+  margin-top: 6px;
+  font-size: 13px;
+  white-space: pre;
+  font-variant-numeric: tabular-nums;
+}
+
+.hud-inventory.warn {
+  color: #f0907a;
+}
+
+.popup-section[hidden] {
+  display: none;
+}
+
+.shop-gold {
+  font-weight: 600;
+  color: #ffd76a;
+}
+
+.shop-items {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 6px;
+}
+
+.shop-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 6px 8px;
+  border: 1px solid rgba(201, 185, 143, 0.25);
+  border-radius: 6px;
+  font-size: 13px;
+}
+
+.shop-owned {
+  color: #c9b98f;
+  font-weight: 400;
+}
+
+.shop-note {
+  font-size: 11px;
+  color: #a8997a;
+}
+
+.shop-buy {
+  flex: none;
+  padding: 4px 10px;
+  border: 1px solid #d9a520;
+  border-radius: 6px;
+  background: rgba(217, 165, 32, 0.25);
+  color: #fff4d6;
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.shop-buy:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+.shop-msg {
+  margin-top: 6px !important;
+  font-size: 12px !important;
+  color: #9fdc7c;
+}
