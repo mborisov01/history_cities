@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="bg">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Земя</title>
+    <link rel="stylesheet" href="/src/style.css" />
+  </head>
+  <body>
+    <header>
+      <h1>🌍 Земя</h1>
+      <label><input id="follow" type="checkbox" checked /> Камера след човечето</label>
+      <label><input id="continents" type="checkbox" /> Европа и С. Америка</label>
+      <span class="hint">← → завой · ↑ ↓ ходене (500 км/с) · Shift бягане · ляв бутон: местене по картата · десен бутон: въртене · колелце: височина · двоен клик: обратно при човечето</span>
+      <span id="where" class="where"></span>
+    </header>
+    <main id="viewport" style="overflow: hidden"></main>
+    <section class="timeline" aria-label="Таймлайн">
+      <div class="timeline-head"><b id="year-label"></b> · <span id="era-label"></span></div>
+      <input id="year" type="range" min="0" max="1200" step="1" value="50" />
+      <div class="timeline-ends"><span>← пр.н.е.</span><span>сл.н.е. →</span></div>
+      <div id="era-bands" class="era-bands"></div>
+    </section>
+    <aside id="city-popup" class="city-popup" hidden>
+      <button class="close" title="Затвори">×</button>
+      <h2></h2>
+      <div class="place"></div>
+      <h3>Значимост</h3>
+      <p class="significance"></p>
+      <h3>Период</h3>
+      <p class="period"></p>
+      <h3>История</h3>
+      <p class="history"></p>
+    </aside>
+    <footer class="credits">
+      Карта: собствено оцветяване по данни от Natural Earth (суша, езера, ледници, дълбочини, граници) и NASA (релеф,
+      Blue Marble)
+    </footer>
+    <script type="module" src="/src/sphere.ts"></script>
+  </body>
+</html>
