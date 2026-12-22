@@ -75,7 +75,7 @@ export const KNOWLEDGE_TO_UNLOCK = 4;
 // ---------- Жълтици, запаси, търговци ----------
 
 export const GOLD_PER_QUEST = 10;
-export const START_GOLD = 10;
+export const START_GOLD = 100;
 export const START_SUPPLIES = 5;
 /** Изразходване: храна — по суша; вода — само в пустинята (км на единица). */
 export const FOOD_KM = 300;

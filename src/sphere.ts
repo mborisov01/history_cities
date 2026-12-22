@@ -22,6 +22,7 @@ import { buildCostGrid, type CostGrid } from "./pathfind";
 import { makeQuest, makeQuiz, type Quiz } from "./quests";
 import { Guide } from "./guide";
 import { buildRoadNetwork, RoadLayer, roadStyle, type Road } from "./roads";
+import { FogOfWar } from "./fog";
 
 // Наръчникът с правилата — създава се първи, за да хваща клавишите преди играта.
 const guide = new Guide();
@@ -232,6 +233,8 @@ function showEvents(events: GameEvent[]) {
 $("hud-reset").addEventListener("click", () => {
   if (!confirm("Да започнем ли играта отначало? XP, знанието, животните и задачата ще се загубят.")) return;
   progress.reset();
+  fog.reset();
+  fog.reveal(walker.position);
   yearInput.value = String(STEPS_PER_ERA / 2);
   refreshBands();
   applyYear();
@@ -297,6 +300,32 @@ terrainReady.then(() => {
   showRoads(cityLayer.currentEra);
 });
 
+// Мъгла на войната: неизследваното е скрито; около пътешественика се разкрива ~200 км.
+const fog = new FogOfWar();
+unitWorld.add(fog.mesh);
+fog.reveal(walker.position);
+
+// ---------- Режим за тестване (F2 или ?debug в адреса) ----------
+
+const DEBUG_KEY = "history-cities:debug";
+const debug = (() => {
+  const d = { noFog: false, noclip: false, speed: 1 };
+  try {
+    Object.assign(d, JSON.parse(localStorage.getItem(DEBUG_KEY) ?? "{}"));
+  } catch {
+    // няма значение
+  }
+  return d;
+})();
+const saveDebug = () => {
+  try {
+    localStorage.setItem(DEBUG_KEY, JSON.stringify(debug));
+  } catch {
+    // няма значение
+  }
+};
+fog.enabled = !debug.noFog;
+
 /** На кораб ли е (по вода може само с кораб — качва се и слиза на пристанище). */
 let onWater = isWaterAt(walker.position);
 let roadNow: Road | null = null;
@@ -317,8 +346,8 @@ function moveWalker(dt: number) {
   const before = walker.position.clone();
   walker.update(dt, readInput(), speedNowKmS / EARTH_RADIUS_KM);
   const water = isWaterAt(walker.position);
-  if (transportNow === "plane") {
-    onWater = water;
+  if (transportNow === "plane" || debug.noclip) {
+    onWater = water; // самолетът (и режимът „минаване навсякъде“) не се спира от брега
   } else if (water !== onWater) {
     const port = portAt(walker.position) ?? portAt(before);
     if (port) {
@@ -343,7 +372,7 @@ function moveWalker(dt: number) {
     // планини: без екипировка не се влиза в тях (освен по път)
     const here = toLatLon(walker.position);
     const was = toLatLon(before);
-    if (!progress.gear && !roadNow && terrainAt(here.lat, here.lon) === "mountain" && terrainAt(was.lat, was.lon) !== "mountain") {
+    if (!debug.noclip && !progress.gear && !roadNow && terrainAt(here.lat, here.lon) === "mountain" && terrainAt(was.lat, was.lon) !== "mountain") {
       walker.position.copy(before);
       walker.heading.addScaledVector(before, -walker.heading.dot(before)).normalize();
       hint("⛰️ Нужна е планинска екипировка (🧗 при търговец) — или върви по пътя");
@@ -571,8 +600,11 @@ function updateCities() {
   if (stepped !== dismissedCity) dismissedCity = null;
   if (stepped && stepped !== openCity && stepped !== dismissedCity) showPopup(stepped);
   if (openCity && CityLayer.distanceKm(walker.position, openCity) > CLOSE_AFTER_KM) showPopup(null);
-  cityLayer.update(openCity, cameraUnit.copy(camera.position).divideScalar(R), (city) =>
-    progress.hasVisited(city, cityLayer.currentEra),
+  cityLayer.update(
+    openCity,
+    cameraUnit.copy(camera.position).divideScalar(R),
+    (city) => progress.hasVisited(city, cityLayer.currentEra),
+    (city) => debug.noFog || fog.isRevealed(city.lat, city.lon),
   );
   previousPosition.copy(walker.position);
 }
@@ -644,6 +676,7 @@ function updateTransport() {
   const road = roadNow && transportNow !== "plane" ? roadStyle(cityLayer.currentEra).factor : 0;
   speedNowKmS = progress.speedKmS(transportNow, transportNow === "plane" ? null : terrainNow, road);
   if (usesSupplies(transportNow) && !onWater) speedNowKmS *= progress.supplyFactor(terrainNow === "desert");
+  speedNowKmS *= debug.speed;
 }
 
 function updateWhere() {
@@ -866,6 +899,8 @@ function frame(time: number) {
   updateIntro(time);
   updateTransport();
   moveWalker(dt);
+  fog.reveal(walker.position);
+  fog.flush();
   updateCities();
   updateHud();
 
@@ -901,6 +936,14 @@ function frame(time: number) {
   camera.lookAt(lookTarget);
   updateCompass();
 
+  // Близката равнина на камерата расте с височината: така дълбочината остава точна и мъглата
+  // (250 м над земята) не "прокапва" отдалеч. Под ~200 км остава малка заради човечето (10–25 км).
+  const altitudeKm = (camera.position.length() / R - 1) * EARTH_RADIUS_KM;
+  const near = altitudeKm > 200 ? 0.3 * (altitudeKm / EARTH_RADIUS_KM) * R : 0.02;
+  if (Math.abs(camera.near - near) > near * 0.05) {
+    camera.near = near;
+    camera.updateProjectionMatrix();
+  }
   renderer.render(scene, camera);
   requestAnimationFrame(frame);
 }
@@ -915,6 +958,64 @@ function resize() {
 }
 
 new ResizeObserver(resize).observe(viewport);
+
+// ---------- Панел за тестване ----------
+
+const debugPanel = $("debug-panel");
+const debugSpeed = $("debug-speed") as HTMLInputElement;
+const debugSpeedLabel = $("debug-speed-label");
+const debugNoFog = $("debug-nofog") as HTMLInputElement;
+const debugNoclip = $("debug-noclip") as HTMLInputElement;
+
+function renderDebug() {
+  debugNoFog.checked = debug.noFog;
+  debugNoclip.checked = debug.noclip;
+  debugSpeed.value = String(debug.speed);
+  debugSpeedLabel.textContent = `×${debug.speed}`;
+  $("debug-gear").textContent = progress.gear ? "🧗 Махни екипировката" : "🧗 Дай екипировка";
+}
+function toggleDebug(show = debugPanel.hidden) {
+  debugPanel.hidden = !show;
+  if (show) renderDebug();
+}
+const debugAction = (id: string, fn: () => void) =>
+  $(id).addEventListener("click", () => {
+    fn();
+    progress.save();
+    renderDebug();
+    if (openCity) showPopup(openCity);
+    updateHud();
+  });
+debugAction("debug-gold", () => (progress.gold += 100));
+debugAction("debug-water", () => (progress.water += 10));
+debugAction("debug-food", () => (progress.food += 10));
+debugAction("debug-gear", () => (progress.gear = !progress.gear));
+debugAction("debug-eras", () => {
+  progress.unlockedEra = ERAS.length - 1;
+  refreshBands();
+});
+debugNoFog.addEventListener("change", () => {
+  debug.noFog = debugNoFog.checked;
+  fog.enabled = !debug.noFog;
+  saveDebug();
+});
+debugNoclip.addEventListener("change", () => {
+  debug.noclip = debugNoclip.checked;
+  saveDebug();
+});
+debugSpeed.addEventListener("input", () => {
+  debug.speed = Number(debugSpeed.value);
+  debugSpeedLabel.textContent = `×${debug.speed}`;
+  saveDebug();
+});
+$("debug-close").addEventListener("click", () => toggleDebug(false));
+window.addEventListener("keydown", (e) => {
+  if (e.code === "F2") {
+    e.preventDefault();
+    toggleDebug();
+  }
+});
+if (new URLSearchParams(location.search).has("debug")) toggleDebug(true);
 
 resize();
 camera.position.copy(eyePosition(eye));

@@ -12,7 +12,7 @@ import { findPath, type CostGrid, type PathResult } from "./pathfind";
 
 const EARTH_RADIUS_KM = 6371;
 const CHUNK_KM = 10; // дължина на отсечка (за оцветяване на изминатото)
-const SNAP_KM = 7; // на какво разстояние от пътя се брои, че си на него
+const SNAP_MARGIN_KM = 8; // извън ръба на пътя — колко още се брои, че си на него
 const MAX_KM = 2500; // най-далечен съсед, към когото се търси път
 const CANDIDATES = 5; // към колко най-близки съседа търсим път
 const NEIGHBOR_MAX_KM = 900; // допълнителни пътища (извън дървото) — само до близки съседи
@@ -21,11 +21,11 @@ const MAX_DETOUR = 3; // допълнителен път само ако не е
 
 /** Как изглеждат пътищата и колко ускоряват според епохата (индекс в ERAS). */
 export const ROAD_STYLES = [
-  { upToEra: 2, name: "Керванна пътека", factor: 1.4, color: "#a37b4c", widthKm: 3 },
-  { upToEra: 7, name: "Павиран път", factor: 1.7, color: "#8f8a82", widthKm: 4 },
-  { upToEra: 8, name: "Пощенски път", factor: 1.8, color: "#7b6a58", widthKm: 4 },
-  { upToEra: 9, name: "Шосе", factor: 2.0, color: "#4d443b", widthKm: 4.5 },
-  { upToEra: 11, name: "Магистрала", factor: 2.3, color: "#2c2c30", widthKm: 5 },
+  { upToEra: 2, name: "Керванна пътека", factor: 1.4, color: "#a37b4c", widthKm: 8 },
+  { upToEra: 7, name: "Павиран път", factor: 1.7, color: "#8f8a82", widthKm: 10 },
+  { upToEra: 8, name: "Пощенски път", factor: 1.8, color: "#7b6a58", widthKm: 10 },
+  { upToEra: 9, name: "Шосе", factor: 2.0, color: "#4d443b", widthKm: 11 },
+  { upToEra: 11, name: "Магистрала", factor: 2.3, color: "#2c2c30", widthKm: 12 },
 ];
 export const roadStyle = (era: number) => ROAD_STYLES.find((s) => era <= s.upToEra) ?? ROAD_STYLES[ROAD_STYLES.length - 1];
 const VISITED_COLOR = new THREE.Color("#4fb83f");
@@ -199,7 +199,7 @@ export class RoadLayer {
    * връща true в `changed`, ако има нова изминала отсечка (за запазване).
    */
   roadAt(p: THREE.Vector3): { road: Road; changed: boolean } | null {
-    const snap = SNAP_KM / EARTH_RADIUS_KM;
+    const snap = (this.widthKm / 2 + SNAP_MARGIN_KM) / EARTH_RADIUS_KM;
     let found: Road | null = null;
     let changed = false;
     const seg = new THREE.Line3();

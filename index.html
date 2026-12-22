@@ -96,6 +96,19 @@
         </div>
       </aside>
     </div>
+    <aside id="debug-panel" class="debug-panel" hidden>
+      <div class="debug-head"><b>🛠 Тестване</b><span class="debug-key">F2</span><button id="debug-close" title="Затвори">×</button></div>
+      <div class="debug-grid">
+        <button id="debug-gold">+100 🪙</button>
+        <button id="debug-water">+10 💧</button>
+        <button id="debug-food">+10 🍞</button>
+        <button id="debug-gear">🧗</button>
+      </div>
+      <button id="debug-eras" class="debug-wide">🔓 Отключи всички епохи</button>
+      <label><input id="debug-nofog" type="checkbox" /> Без мъгла на войната</label>
+      <label><input id="debug-noclip" type="checkbox" /> Минаване навсякъде (вода, планини)</label>
+      <label class="debug-speed">Скорост <input id="debug-speed" type="range" min="1" max="50" step="1" value="1" /> <b id="debug-speed-label">×1</b></label>
+    </aside>
     <div id="toasts" class="toasts" aria-live="polite"></div>
     <section class="timeline" aria-label="Таймлайн">
       <div class="timeline-head"><b id="year-label"></b> · <span id="era-label"></span></div>

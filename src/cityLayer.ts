@@ -161,13 +161,18 @@ export class CityLayer {
    * Маркира активния град; надписите се показват, когато камерата е достатъчно ниско
    * и градът не е зад хоризонта. cameraPos е в единици на единичната сфера.
    */
-  update(active: City | null, cameraPos: THREE.Vector3, isVisited: (city: City) => boolean) {
+  update(
+    active: City | null,
+    cameraPos: THREE.Vector3,
+    isVisited: (city: City) => boolean,
+    isRevealed: (city: City) => boolean = () => true, // в мъглата на войната имената не се виждат
+  ) {
     const altitudeKm = (cameraPos.length() - 1) * EARTH_RADIUS_KM;
     for (const m of this.markers) {
       (m.square.material as THREE.MeshBasicMaterial).map =
         m.city === active ? this.activeTex : isVisited(m.city) ? this.visitedTex : this.normalTex;
       // точка от сферата се вижда от камерата, ако е пред допирателната равнина: p · C > 1
-      m.label.visible = this.isShown(m.city) && altitudeKm < 9000 && m.center.dot(cameraPos) > 1.0005;
+      m.label.visible = this.isShown(m.city) && altitudeKm < 9000 && m.center.dot(cameraPos) > 1.0005 && isRevealed(m.city);
     }
   }
 }
