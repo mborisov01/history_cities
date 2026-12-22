@@ -4,7 +4,7 @@
 и обикаляш древните градове по 3D глобус. В градовете отговаряш на въпроси за тях и изпълняваш поръчки на търговци.
 Така отключваш следващите епохи, чак до 2000 г.
 
-![Three.js](https://img.shields.io/badge/three.js-r188-black) ![TypeScript](https://img.shields.io/badge/TypeScript-5-blue) ![Vite](https://img.shields.io/badge/Vite-build-purple)
+![Three.js](https://img.shields.io/badge/three.js-r188-black) ![TypeScript](https://img.shields.io/badge/TypeScript-7-blue) ![Vite](https://img.shields.io/badge/Vite-8-purple)
 
 ## Каква е играта
 
