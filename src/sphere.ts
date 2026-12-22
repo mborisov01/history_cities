@@ -5,7 +5,13 @@ import { createEarthMesh } from "./earthMaterial";
 import { CITIES, ERAS, formatYear, type City } from "./cities";
 import { CityLayer, latLonToVec } from "./cityLayer";
 import { Walker, type WalkInput } from "./walker";
-import { MOUNTS, Progress, type GameEvent } from "./game";
+import { KNOWLEDGE_TO_UNLOCK, Progress, TERRAIN_NAMES, TRANSPORT, type GameEvent, type TransportKind } from "./game";
+import { loadTerrain, terrainAt, type TerrainKind } from "./terrain";
+import { makeQuest, makeQuiz, type Quiz } from "./quests";
+import { Guide } from "./guide";
+
+// Наръчникът с правилата — създава се първи, за да хваща клавишите преди играта.
+const guide = new Guide();
 
 const viewport = document.getElementById("viewport")!;
 const followBox = document.getElementById("follow") as HTMLInputElement;
@@ -50,7 +56,19 @@ scene.add(unitWorld);
 
 // Повърхността: собствено оцветяване в шейдър (src/earthMaterial.ts) — не се пикселизира при приближаване.
 // Когато картата се зареди, започва спускането от целия глобус към човечето.
-unitWorld.add(createEarthMesh(renderer, () => startIntro()));
+// Ако наръчникът е отворен, спускането изчаква затварянето му.
+let mapReady = false;
+function maybeStartIntro() {
+  if (mapReady && !guide.isOpen) startIntro();
+}
+unitWorld.add(
+  createEarthMesh(renderer, () => {
+    mapReady = true;
+    maybeStartIntro();
+  }),
+);
+document.getElementById("rules")!.addEventListener("click", () => guide.open());
+if (guide.firstTime) guide.open(maybeStartIntro);
 
 // От three-globe ползваме само атмосферата (сиянието по ръба).
 const globe = new ThreeGlobe({ animateIn: false })
@@ -102,29 +120,70 @@ const START = (() => {
 const progress = new Progress();
 const walker = new Walker(PERSON_HEIGHT);
 walker.placeAt(latLonToVec(START.lat, START.lon));
-walker.setMount(progress.mount);
 unitWorld.add(walker.object);
+loadTerrain(); // терен под човечето (пустиня, гора, планина…) — влияе на скоростта
 
-// ---------- Табло: животно, XP, скорост, следваща цел; съобщения ----------
+// Състояние за текущия кадър: с какво се движи и по какъв терен.
+let transportNow: TransportKind = "foot";
+let terrainNow: TerrainKind | null = "grass";
+let speedNowKmS = 0;
 
-const hudIcon = document.getElementById("hud-icon")!;
-const hudMount = document.getElementById("hud-mount")!;
-const hudXp = document.getElementById("hud-xp")!;
-const hudSpeed = document.getElementById("hud-speed")!;
-const hudCities = document.getElementById("hud-cities")!;
-const hudGoal = document.getElementById("hud-goal")!;
-const hudBar = document.getElementById("hud-bar")!;
-const toasts = document.getElementById("toasts")!;
+// ---------- Табло: транспорт, XP, скорост, цели; съобщения ----------
+
+const $ = (id: string) => document.getElementById(id)!;
+const hud = {
+  icon: $("hud-icon"),
+  mount: $("hud-mount"),
+  terrain: $("hud-terrain"),
+  xp: $("hud-xp"),
+  speed: $("hud-speed"),
+  cities: $("hud-cities"),
+  goal: $("hud-goal"),
+  bar: $("hud-bar"),
+  knowledge: $("hud-knowledge"),
+  kbar: $("hud-kbar"),
+  quest: $("hud-quest"),
+};
+const toasts = $("toasts");
+
+function setText(el: HTMLElement, text: string) {
+  if (el.textContent !== text) el.textContent = text;
+}
 
 function updateHud() {
-  const m = MOUNTS[progress.mount];
-  hudIcon.textContent = m.icon;
-  hudMount.textContent = m.name;
-  hudXp.textContent = String(progress.xp);
-  hudSpeed.textContent = `${Math.round(progress.speedKmS)} км/с`;
-  hudCities.textContent = String(progress.visitedCount);
-  hudGoal.textContent = progress.nextGoal;
-  hudBar.style.width = `${Math.round(progress.goalProgress * 100)}%`;
+  const t = TRANSPORT[transportNow];
+  setText(hud.icon, t.icon);
+  setText(hud.mount, t.name);
+  const factor = terrainNow && transportNow !== "plane" ? progress.terrainFactor(transportNow, terrainNow) : 1;
+  setText(hud.terrain, terrainNow ? `${TERRAIN_NAMES[terrainNow]}${factor !== 1 ? ` ×${factor}` : ""}` : "Вода");
+  hud.terrain.className = `hud-terrain${factor > 1 ? " good" : factor < 1 ? " bad" : ""}`;
+  setText(hud.xp, String(progress.xp));
+  setText(hud.speed, `${Math.round(speedNowKmS)} км/с`);
+  setText(hud.cities, String(progress.visitedCount));
+  setText(hud.goal, progress.nextGoal);
+  hud.bar.style.width = `${Math.round(progress.goalProgress * 100)}%`;
+
+  // знание → следващата епоха
+  const frontier = progress.unlockedEra;
+  if (frontier >= ERAS.length - 1) {
+    setText(hud.knowledge, "📜 Всички епохи са отключени");
+    hud.kbar.style.width = "100%";
+  } else {
+    const k = Math.min(progress.knowledgeIn(frontier), KNOWLEDGE_TO_UNLOCK);
+    setText(hud.knowledge, `📜 Знание ${k}/${KNOWLEDGE_TO_UNLOCK} в „${ERAS[frontier].name}“ → 🔓 ${ERAS[frontier + 1].label}`);
+    hud.kbar.style.width = `${Math.round((k / KNOWLEDGE_TO_UNLOCK) * 100)}%`;
+  }
+
+  // задача
+  const q = progress.quest;
+  if (!q) {
+    setText(hud.quest, "📦 Няма задача — влез в град, за да вземеш поръчка");
+  } else {
+    const target = CITIES.find((c) => c.name === q.to)!;
+    const km = Math.round(CityLayer.distanceKm(walker.position, target));
+    const where = q.era === cityLayer.currentEra ? `${km} км` : `в епохата ${ERAS[q.era].label}`;
+    setText(hud.quest, `📦 ${q.item}: ${q.from} → ${q.to} · ${where} · +${q.reward} XP`);
+  }
 }
 
 function toast(event: GameEvent) {
@@ -132,17 +191,26 @@ function toast(event: GameEvent) {
   el.className = `toast ${event.kind}`;
   el.textContent = event.text;
   toasts.append(el);
-  setTimeout(() => el.classList.add("hide"), event.kind === "mount" ? 4500 : 2600);
-  setTimeout(() => el.remove(), event.kind === "mount" ? 5200 : 3300);
+  const long = event.kind === "mount" || event.text.startsWith("🔓");
+  setTimeout(() => el.classList.add("hide"), long ? 4500 : 2600);
+  setTimeout(() => el.remove(), long ? 5200 : 3300);
 }
 
-document.getElementById("hud-reset")!.addEventListener("click", () => {
-  if (!confirm("Да започнем ли играта отначало? XP и животните ще се загубят.")) return;
+function showEvents(events: GameEvent[]) {
+  events.forEach(toast);
+  if (events.some((e) => e.text.startsWith("🔓"))) refreshBands();
+  updateHud();
+}
+
+$("hud-reset").addEventListener("click", () => {
+  if (!confirm("Да започнем ли играта отначало? XP, знанието, животните и задачата ще се загубят.")) return;
   progress.reset();
-  walker.setMount(progress.mount);
+  yearInput.value = String(STEPS_PER_ERA / 2);
+  refreshBands();
+  applyYear();
+  if (openCity) showPopup(openCity);
   updateHud();
 });
-updateHud();
 
 // ---------- Древните градове ----------
 
@@ -154,16 +222,96 @@ const CLOSE_AFTER_KM = 300; // прозорецът се затваря сам, 
 let openCity: City | null = null;
 let dismissedCity: City | null = null; // затворен с ×: не се отваря пак, докато човечето е в квадратчето
 
+const q = (sel: string) => popup.querySelector(sel) as HTMLElement;
+
 function showPopup(city: City | null) {
   openCity = city;
   popup.hidden = !city;
   if (!city) return;
-  popup.querySelector("h2")!.textContent = city.name;
-  popup.querySelector(".place")!.textContent = city.place;
-  popup.querySelector(".significance")!.textContent = city.significance;
-  popup.querySelector(".period")!.textContent = city.period;
-  popup.querySelector(".history")!.textContent = city.history;
+  q("h2").textContent = city.name;
+  q(".place").textContent = city.place;
+  q(".significance").textContent = city.significance;
+  q(".period").textContent = city.period;
+  q(".history").textContent = city.history;
+  questOffer = null;
+  renderQuiz(city);
+  renderQuest(city);
+  popup.scrollTop = 0;
 }
+
+/** Въпросът за града: 4 отговора, един опит. Верният дава знание, което отключва епохите. */
+function renderQuiz(city: City) {
+  const era = cityLayer.currentEra;
+  const quiz: Quiz = makeQuiz(city, era);
+  const answered = progress.answerOf(city, era);
+  q(".quiz-q").textContent = quiz.question;
+  const quote = q(".quiz-quote");
+  quote.hidden = !quiz.quote;
+  quote.textContent = quiz.quote ?? "";
+  const box = q(".quiz-options");
+  box.replaceChildren(
+    ...quiz.options.map((text, i) => {
+      const b = document.createElement("button");
+      b.className = "quiz-option";
+      b.textContent = text;
+      if (answered !== undefined) {
+        b.disabled = true;
+        if (i === quiz.correct) b.classList.add("right");
+      } else {
+        b.addEventListener("click", () => {
+          const correct = i === quiz.correct;
+          showEvents(progress.answer(city, era, correct));
+          renderQuiz(city);
+          if (!correct) box.children[i].classList.add("wrong");
+        });
+      }
+      return b;
+    }),
+  );
+  const result = q(".quiz-result");
+  result.textContent =
+    answered === undefined ? "Отговорът е в описанието горе. Имаш един опит." : answered ? "✓ Отговори вярно — +1 знание." : "✗ Грешен отговор. Опитай в друг град.";
+  result.className = `quiz-result${answered === true ? " right" : answered === false ? " wrong" : ""}`;
+}
+
+let questOffer: ReturnType<typeof makeQuest> = null;
+
+/** Поръчка от търговец в града — или информация за текущата задача. */
+function renderQuest(city: City) {
+  const era = cityLayer.currentEra;
+  const text = q(".quest-text");
+  const accept = q(".quest-accept") as HTMLButtonElement;
+  const cancel = q(".quest-cancel") as HTMLButtonElement;
+  const active = progress.quest;
+  if (active) {
+    text.textContent = `Вече носиш ${active.item} от ${active.from} до ${active.to}. Синята стрелка на компаса сочи целта.`;
+    accept.hidden = true;
+    cancel.hidden = false;
+    return;
+  }
+  questOffer ??= makeQuest(city, era, progress.speedKmS(progress.landKind(era), null));
+  cancel.hidden = true;
+  if (!questOffer) {
+    text.textContent = "Няма поръчки в този град.";
+    accept.hidden = true;
+    return;
+  }
+  text.textContent = `Търговец от ${city.name} моли да занесеш ${questOffer.item} до ${questOffer.to} (${questOffer.distanceKm} км). Награда: +${questOffer.reward} XP.`;
+  accept.hidden = false;
+}
+
+q(".quest-accept").addEventListener("click", () => {
+  if (!questOffer || !openCity) return;
+  progress.acceptQuest(questOffer);
+  toast({ kind: "quest", text: `📦 Нова задача: ${questOffer.item} до ${questOffer.to}` });
+  renderQuest(openCity);
+  updateHud();
+});
+q(".quest-cancel").addEventListener("click", () => {
+  progress.cancelQuest();
+  if (openCity) renderQuest(openCity);
+  updateHud();
+});
 popup.querySelector(".close")!.addEventListener("click", () => {
   dismissedCity = openCity;
   showPopup(null);
@@ -190,21 +338,38 @@ function sliderToYear(v: number) {
   return { era, year: Math.round(from + t * (to - from)) };
 }
 
-// Ленти под плъзгача; клик избира средата на епохата.
+// Ленти под плъзгача; клик избира средата на епохата. Заключените (🔒) се отключват със знание.
 ERAS.forEach((era, i) => {
   const band = document.createElement("button");
-  band.className = "era-band" + (era.to <= 0 ? " bc" : "");
-  band.textContent = era.short;
-  band.title = `${era.name} (${era.label})`;
   band.dataset.era = String(i);
   band.addEventListener("click", () => {
+    if (i > progress.unlockedEra) {
+      const f = progress.unlockedEra;
+      toast({ kind: "knowledge", text: `🔒 Отговори вярно на ${KNOWLEDGE_TO_UNLOCK} въпроса в градовете от „${ERAS[f].name}“, за да продължиш` });
+      return;
+    }
     yearInput.value = String(i * STEPS_PER_ERA + STEPS_PER_ERA / 2);
     applyYear();
   });
   eraBands.append(band);
 });
 
+function refreshBands() {
+  for (const band of eraBands.children as HTMLCollectionOf<HTMLElement>) {
+    const i = Number(band.dataset.era);
+    const era = ERAS[i];
+    const locked = i > progress.unlockedEra;
+    band.className = "era-band" + (era.to <= 0 ? " bc" : "") + (locked ? " locked" : "");
+    band.textContent = (locked ? "🔒 " : "") + era.short;
+    band.title = `${era.name} (${era.label})${locked ? " — заключена" : ""}`;
+  }
+}
+refreshBands();
+
 function applyYear() {
+  // не след последната отключена епоха
+  const maxValue = progress.unlockedEra >= ERAS.length - 1 ? ERAS.length * STEPS_PER_ERA : (progress.unlockedEra + 1) * STEPS_PER_ERA - 1;
+  if (Number(yearInput.value) > maxValue) yearInput.value = String(maxValue);
   const { era, year } = sliderToYear(Number(yearInput.value));
   yearLabel.textContent = formatYear(year);
   eraLabel.textContent = `${ERAS[era].name} (${ERAS[era].label})`;
@@ -213,6 +378,7 @@ function applyYear() {
   }
   cityLayer.setEra(era);
   if (openCity && !cityLayer.isShown(openCity)) showPopup(null);
+  else if (openCity) showPopup(openCity); // въпросът и задачата са за епохата
 }
 yearInput.addEventListener("input", applyYear);
 // след влачене фокусът се връща на картата, за да работят стрелките за ходене
@@ -225,11 +391,10 @@ function updateCities() {
   const stepped = cityLayer.cityOnPath(previousPosition, walker.position);
   if (stepped) {
     const era = cityLayer.currentEra;
-    const events = progress.visit(stepped, era, ERAS[era].name);
+    const events = progress.visit(stepped, era);
     if (events.length) {
-      events.forEach(toast);
-      walker.setMount(progress.mount);
-      updateHud();
+      showEvents(events);
+      if (openCity === stepped) renderQuest(stepped); // доставката е тук — нова поръчка
     }
   }
   if (stepped !== dismissedCity) dismissedCity = null;
@@ -271,6 +436,7 @@ const marker = (() => {
 const keys = new Set<string>();
 const CONTROL_KEYS = ["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "KeyW", "KeyA", "KeyS", "KeyD"];
 window.addEventListener("keydown", (e) => {
+  if (guide.isOpen) return;
   if (CONTROL_KEYS.includes(e.code)) {
     e.preventDefault();
     setFollow(true); // ходенето връща камерата при човечето
@@ -298,10 +464,20 @@ function readInput(): WalkInput {
 
 const PLACE_NAMES = ["🌊 Океан", "🟩 Европа", "🟧 Северна Америка", "⛰️ Суша"];
 
+/** Вода или суша, какъв терен, с какво се движи и колко бързо — за текущия кадър. */
+function updateTransport() {
+  const { lat, lon } = toLatLon(walker.position);
+  const inWater = mask.at(lat, lon) === OCEAN;
+  walker.swimming = inWater;
+  terrainNow = inWater ? null : terrainAt(lat, lon);
+  transportNow = progress.transport(cityLayer.currentEra, inWater);
+  walker.setTransport(transportNow);
+  speedNowKmS = progress.speedKmS(transportNow, transportNow === "plane" ? null : terrainNow);
+}
+
 function updateWhere() {
   const { lat, lon } = toLatLon(walker.position);
   const kind = mask.at(lat, lon);
-  walker.swimming = kind === OCEAN;
   const f = (x: number) => Math.abs(x).toFixed(2);
   const city = openCity ? ` · 🏛️ ${openCity.name}` : "";
   whereEl.textContent = `${f(lat)}° ${lat >= 0 ? "с.ш." : "ю.ш."}, ${f(lon)}° ${lon >= 0 ? "и.д." : "з.д."} · ${PLACE_NAMES[kind]}${city}`;
@@ -387,6 +563,7 @@ const compass = document.getElementById("compass")!;
 const compassRose = document.getElementById("compass-rose")!;
 const compassNeedle = document.getElementById("compass-needle")!;
 const compassText = document.getElementById("compass-text")!;
+const compassTarget = document.getElementById("compass-target")!;
 const DIRECTIONS = ["С", "СИ", "И", "ЮИ", "Ю", "ЮЗ", "З", "СЗ"];
 const compassLetters = [...compassRose.querySelectorAll("text")];
 
@@ -413,6 +590,18 @@ function updateCompass() {
   }
   if (view !== null && heading !== null) compassNeedle.setAttribute("transform", `rotate(${heading - view} 50 50)`);
   compassText.textContent = heading === null ? "полюс" : `${DIRECTIONS[Math.round(heading / 45) % 8]} · ${Math.round(heading)}°`;
+
+  // синя стрелка: посоката към целта на задачата (по големия кръг)
+  const quest = progress.quest;
+  const target = quest ? CITIES.find((c) => c.name === quest.to) : undefined;
+  compassTarget.style.display = target && view !== null ? "" : "none";
+  if (target && view !== null) {
+    const t = latLonToVec(target.lat, target.lon);
+    const p = walker.position;
+    const dir = t.clone().addScaledVector(p, -t.dot(p));
+    const bearing = dir.lengthSq() > 1e-12 ? bearingOf(p, dir.normalize()) : null;
+    if (bearing !== null) compassTarget.setAttribute("transform", `rotate(${bearing - view} 50 50)`);
+  }
 }
 
 // Клик върху компаса: северът нагоре на екрана.
@@ -504,8 +693,10 @@ function frame(time: number) {
   lastTime = time;
 
   updateIntro(time);
-  walker.update(dt, readInput(), progress.speedKmS / EARTH_RADIUS_KM);
+  updateTransport();
+  walker.update(dt, readInput(), speedNowKmS / EARTH_RADIUS_KM);
   updateCities();
+  updateHud();
 
   // Маркерът се показва, когато човечето е под ~15 px на екрана.
   walkerWorld.copy(walker.position).multiplyScalar(R);

@@ -9,24 +9,13 @@
   <body>
     <header>
       <h1>🌍 Земя</h1>
+      <button id="rules" class="rules-btn" title="Правилата на играта">❓ Правила</button>
       <label><input id="follow" type="checkbox" checked /> Камера след човечето</label>
       <label><input id="continents" type="checkbox" /> Европа и С. Америка</label>
       <span class="hint">← → завой · ↑ ↓ ходене · Shift бягане · ляв бутон: местене по картата · десен бутон: въртене · колелце: височина · двоен клик: обратно при човечето</span>
       <span id="where" class="where"></span>
     </header>
     <main id="viewport" style="overflow: hidden"></main>
-    <section class="game-hud" aria-label="Прогрес">
-      <div class="hud-row">
-        <span id="hud-icon" class="hud-icon"></span>
-        <b id="hud-mount"></b>
-        <span class="hud-stat">XP <b id="hud-xp">0</b></span>
-        <span class="hud-stat">⚡ <b id="hud-speed"></b></span>
-        <span class="hud-stat">🏛️ <b id="hud-cities">0</b></span>
-        <button id="hud-reset" class="hud-reset" title="Започни играта отначало">Нова игра</button>
-      </div>
-      <div class="hud-bar"><div id="hud-bar"></div></div>
-      <div id="hud-goal" class="hud-goal"></div>
-    </section>
     <button id="compass" class="compass" title="Компас — клик: северът нагоре">
       <svg viewBox="0 0 100 100" width="96" height="96" aria-hidden="true">
         <circle cx="50" cy="50" r="47" class="compass-bg" />
@@ -47,6 +36,10 @@
           <text x="50" y="77">Ю</text>
           <text x="26" y="51">З</text>
         </g>
+        <g id="compass-target" style="display: none">
+          <polygon points="50,12 54.5,22 50,20 45.5,22" class="target-head" />
+          <line x1="50" y1="20" x2="50" y2="44" class="target-line" />
+        </g>
         <g id="compass-needle">
           <polygon points="50,18 56,50 50,45 44,50" class="needle-front" />
           <polygon points="50,82 55,50 50,55 45,50" class="needle-back" />
@@ -55,6 +48,47 @@
       </svg>
       <span id="compass-text" class="compass-text"></span>
     </button>
+    <div class="left-column">
+      <section class="game-hud" aria-label="Прогрес">
+        <div class="hud-row">
+          <span id="hud-icon" class="hud-icon"></span>
+          <span class="hud-name"><b id="hud-mount"></b><span id="hud-terrain" class="hud-terrain"></span></span>
+          <span class="hud-stat">XP <b id="hud-xp">0</b></span>
+          <span class="hud-stat">⚡ <b id="hud-speed"></b></span>
+          <span class="hud-stat">🏛️ <b id="hud-cities">0</b></span>
+          <button id="hud-reset" class="hud-reset" title="Започни играта отначало">Нова игра</button>
+        </div>
+        <div class="hud-bar"><div id="hud-bar"></div></div>
+        <div id="hud-goal" class="hud-goal"></div>
+        <div class="hud-bar knowledge"><div id="hud-kbar"></div></div>
+        <div id="hud-knowledge" class="hud-goal"></div>
+        <div id="hud-quest" class="hud-quest"></div>
+      </section>
+      <aside id="city-popup" class="city-popup" hidden>
+        <button class="close" title="Затвори">×</button>
+        <h2></h2>
+        <div class="place"></div>
+        <h3>Значимост</h3>
+        <p class="significance"></p>
+        <h3>Период</h3>
+        <p class="period"></p>
+        <h3>История</h3>
+        <p class="history"></p>
+        <div class="popup-section quiz">
+          <h3>📜 Въпрос</h3>
+          <p class="quiz-q"></p>
+          <blockquote class="quiz-quote"></blockquote>
+          <div class="quiz-options"></div>
+          <p class="quiz-result"></p>
+        </div>
+        <div class="popup-section quest">
+          <h3>📦 Задача</h3>
+          <p class="quest-text"></p>
+          <button class="quest-accept">Приемам</button>
+          <button class="quest-cancel">Откажи задачата</button>
+        </div>
+      </aside>
+    </div>
     <div id="toasts" class="toasts" aria-live="polite"></div>
     <section class="timeline" aria-label="Таймлайн">
       <div class="timeline-head"><b id="year-label"></b> · <span id="era-label"></span></div>
@@ -62,17 +96,6 @@
       <div class="timeline-ends"><span>← пр.н.е.</span><span>сл.н.е. →</span></div>
       <div id="era-bands" class="era-bands"></div>
     </section>
-    <aside id="city-popup" class="city-popup" hidden>
-      <button class="close" title="Затвори">×</button>
-      <h2></h2>
-      <div class="place"></div>
-      <h3>Значимост</h3>
-      <p class="significance"></p>
-      <h3>Период</h3>
-      <p class="period"></p>
-      <h3>История</h3>
-      <p class="history"></p>
-    </aside>
     <footer class="credits">
       Карта: собствено оцветяване по данни от Natural Earth (суша, езера, ледници, дълбочини, граници) и NASA (релеф,
       Blue Marble)
