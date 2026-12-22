@@ -95,6 +95,19 @@
           <p class="shop-msg"></p>
         </div>
       </aside>
+      <aside id="place-popup" class="city-popup place-popup" hidden>
+        <button class="close" title="Затвори">×</button>
+        <h2></h2>
+        <div class="place"></div>
+        <p class="significance"></p>
+        <p class="reward"></p>
+        <div class="popup-section shop">
+          <h3>🛒 Търговец</h3>
+          <p class="shop-gold"></p>
+          <div class="shop-items"></div>
+          <p class="shop-msg"></p>
+        </div>
+      </aside>
     </div>
     <aside id="debug-panel" class="debug-panel" hidden>
       <div class="debug-head"><b>🛠 Тестване</b><span class="debug-key">F2</span><button id="debug-close" title="Затвори">×</button></div>
@@ -105,6 +118,7 @@
         <button id="debug-gear">🧗</button>
       </div>
       <button id="debug-eras" class="debug-wide">🔓 Отключи всички епохи</button>
+      <label><input id="debug-revealall" type="checkbox" /> Разкрий всичко (без мъгла + всички скрити места)</label>
       <label><input id="debug-nofog" type="checkbox" /> Без мъгла на войната</label>
       <label><input id="debug-noclip" type="checkbox" /> Минаване навсякъде (вода, планини)</label>
       <label class="debug-speed">Скорост <input id="debug-speed" type="range" min="1" max="50" step="1" value="1" /> <b id="debug-speed-label">×1</b></label>

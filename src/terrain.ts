@@ -1,15 +1,15 @@
-// Какъв е теренът в дадена точка — от същите данни, с които се оцветява картата (public/map/*.png).
-// Картинките се свиват до 1024×512 и се четат от процесора (за скоростта на превозните средства).
+// What the terrain is at a given point — from the same data the map is coloured with (public/map/*.png).
+// The images are downscaled to 1024×512 and read on the CPU (for vehicle speeds).
 
 export type TerrainKind = "desert" | "forest" | "mountain" | "ice" | "tundra" | "grass";
 
 const W = 1024;
 const H = 512;
-const METERS_PER_UNIT = 25; // височина в terrain.png (виж scripts/build-map-data.mjs)
-const MOUNTAIN_M = 1200; // данните са изгладени — върховете излизат по-ниски
+const METERS_PER_UNIT = 25; // elevation in terrain.png (see scripts/build-map-data.mjs)
+const MOUNTAIN_M = 1200; // the data is smoothed — peaks come out lower
 
-let cover: Uint8ClampedArray | null = null; // R гора, G пустиня
-let terrain: Uint8ClampedArray | null = null; // R височина, G дълбочина, B лед
+let cover: Uint8ClampedArray | null = null; // R forest, G desert
+let terrain: Uint8ClampedArray | null = null; // R elevation, G depth, B ice
 
 async function loadPixels(url: string) {
   const img = new Image();
@@ -23,7 +23,7 @@ async function loadPixels(url: string) {
   return ctx.getImageData(0, 0, W, H).data;
 }
 
-/** Зарежда данните; дотогава всичко е "равнина". */
+/** Loads the data; until then everything is "plains". */
 export async function loadTerrain() {
   [cover, terrain] = await Promise.all([loadPixels("/map/cover.png"), loadPixels("/map/terrain.png")]);
 }
@@ -34,7 +34,7 @@ function offset(latDeg: number, lonDeg: number) {
   return (y * W + x) * 4;
 }
 
-/** Височина в метри (изгладена — върховете излизат по-ниски). */
+/** Elevation in metres (smoothed — peaks come out lower). */
 export function elevationAt(latDeg: number, lonDeg: number) {
   return terrain ? terrain[offset(latDeg, lonDeg)] * METERS_PER_UNIT : 0;
 }

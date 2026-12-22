@@ -1,15 +1,15 @@
-// Подготвя данните за собственото оцветяване на Земята (виж src/earthMaterial.ts).
-// Шейдърът рисува картата сам; тук само се изчисляват гладки полета, от които той чете:
+// Prepares the data for our own Earth colouring (see src/earthMaterial.ts).
+// The shader paints the map itself; here we only compute the smooth fields it reads:
 //
-//   public/map/coast.png   8192×4096, сиво: знаково разстояние до брега (128 = брегът, >128 суша, <128 вода)
-//   public/map/terrain.png 4096×2048, RGB: R = височина (25 м/ед.), G = дълбочина (√ скала до 11 000 м), B = лед
-//   public/map/cover.png   4096×2048, RGB: R = гора, G = пустиня, B = (не се ползва)
+//   public/map/coast.png   8192×4096, grey: signed distance to the coast (128 = coast, >128 land, <128 water)
+//   public/map/terrain.png 4096×2048, RGB: R = elevation (25 m/unit), G = depth (√ scale up to 11 000 m), B = ice
+//   public/map/cover.png   4096×2048, RGB: R = forest, G = desert, B = (unused)
 //
-// Източници (обществено достояние):
-//   Natural Earth — суша, езера, ледници, шелфови ледове, батиметрия (изтеглят се в data/raw/)
-//   NASA Blue Marble и релеф — от пакета three-globe (за класификация на гори/пустини и височини)
+// Sources (public domain):
+//   Natural Earth — land, lakes, glaciers, ice shelves, bathymetry (downloaded into data/raw/)
+//   NASA Blue Marble and relief — from the three-globe package (to classify forests/deserts and elevation)
 //
-// Пускане: npm run map-data
+// Run: npm run map-data
 
 import fs from "node:fs";
 import path from "node:path";
@@ -24,7 +24,7 @@ const IMG = "node_modules/three-globe/example/img/";
 fs.mkdirSync(RAW, { recursive: true });
 fs.mkdirSync(OUT, { recursive: true });
 
-// ---------- Изтегляне (с кеш) ----------
+// ---------- Download (cached) ----------
 
 async function geojson(name) {
   const file = path.join(RAW, `${name}.geojson`);
@@ -38,7 +38,7 @@ async function geojson(name) {
   return JSON.parse(fs.readFileSync(file, "utf8"));
 }
 
-// ---------- Растеризация на полигони (lon/lat → equirectangular), правило even-odd ----------
+// ---------- Polygon rasterisation (lon/lat → equirectangular), even-odd rule ----------
 
 function rasterize(collections, W, H) {
   const rows = Array.from({ length: H }, () => []);
@@ -51,7 +51,7 @@ function rasterize(collections, W, H) {
       if (y1 === y2) continue;
       const top = Math.min(y1, y2);
       const bottom = Math.max(y1, y2);
-      // редове, чийто център (y + 0.5) е в [top, bottom)
+      // rows whose centre (y + 0.5) lies in [top, bottom)
       for (let y = Math.max(0, Math.ceil(top - 0.5)); y < H && y + 0.5 < bottom; y++) {
         const yc = y + 0.5;
         rows[y].push(x1 + ((yc - y1) * (x2 - x1)) / (y2 - y1));
@@ -78,7 +78,7 @@ function rasterize(collections, W, H) {
   return mask;
 }
 
-// ---------- Точна евклидова трансформация на разстоянието (Felzenszwalb) ----------
+// ---------- Exact Euclidean distance transform (Felzenszwalb) ----------
 
 function edt1d(f, n, d, v, z) {
   let k = 0;
@@ -104,7 +104,7 @@ function edt1d(f, n, d, v, z) {
   }
 }
 
-/** Разстояние (в пиксели) от всеки пиксел до най-близкия пиксел с mask == target. */
+/** Distance (in pixels) from every pixel to the nearest pixel with mask == target. */
 function distanceTo(mask, target, W, H) {
   const INF = 1e20;
   const grid = new Float32Array(W * H);
@@ -127,9 +127,9 @@ function distanceTo(mask, target, W, H) {
   return grid;
 }
 
-// ---------- Помощни ----------
+// ---------- Helpers ----------
 
-/** Размазване (box blur, няколко прохода ≈ гаус); по дължина е циклично. */
+/** Blur (box blur, several passes ≈ Gaussian); wraps around in longitude. */
 function blur(src, W, H, radius, passes = 2) {
   let a = Float32Array.from(src);
   const b = new Float32Array(W * H);
@@ -155,7 +155,7 @@ function blur(src, W, H, radius, passes = 2) {
   return a;
 }
 
-/** Билинейно четене на картинка (канал 0) в координати на изход W×H. */
+/** Bilinear read of an image (channel 0) in output W×H coordinates. */
 function sampler(img, W, H, channel = 0) {
   return (x, y) => {
     const fx = ((x + 0.5) / W) * img.width - 0.5;
@@ -193,7 +193,7 @@ const timed = async (label, fn) => {
   return r;
 };
 
-// ---------- 1. Бряг: знаково разстояние, 8192×4096 ----------
+// ---------- 1. Coast: signed distance, 8192×4096 ----------
 
 const land = await geojson("ne_50m_land");
 const lakes = await geojson("ne_50m_lakes");
@@ -206,7 +206,7 @@ await timed("Бряг (знаково разстояние)…", () => {
   for (let i = 0; i < W * H; i++) if (isLake[i]) isLand[i] = 0;
   const toWater = distanceTo(isLand, 0, W, H);
   const toLand = distanceTo(isLand, 1, W, H);
-  const SCALE = 4; // стойности на пиксел разстояние → обхват ±32 px (~150 км)
+  const SCALE = 4; // values per pixel of distance → range ±32 px (~150 km)
   const out = new Float32Array(W * H);
   for (let i = 0; i < W * H; i++) {
     const sd = isLand[i] ? toWater[i] - 0.5 : -(toLand[i] - 0.5);
@@ -215,7 +215,7 @@ await timed("Бряг (знаково разстояние)…", () => {
   writePng(path.join(OUT, "coast.png"), W, H, [out]);
 });
 
-// ---------- 2. Височина, дълбочина, лед — 4096×2048 ----------
+// ---------- 2. Elevation, depth, ice — 4096×2048 ----------
 
 const W = 4096;
 const H = 2048;
@@ -224,14 +224,14 @@ const lakeMask = rasterize([lakes], W, H);
 const latOf = (y) => 90 - ((y + 0.5) / H) * 180;
 
 await timed("Височина, дълбочина, лед…", async () => {
-  // Височина: релефът от three-globe (~25 м на единица), гладко увеличен
+  // Elevation: three-globe relief (~25 m per unit), smoothly upscaled
   const topo = PNG.sync.read(fs.readFileSync(IMG + "earth-topology.png"));
   const topoAt = sampler(topo, W, H);
   const elev = new Float32Array(W * H);
   for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) elev[y * W + x] = topoAt(x, y);
   const elevSmooth = blur(elev, W, H, 1);
 
-  // Дълбочина: нива на батиметрията — всеки полигон е "по-дълбоко от N м"
+  // Depth: bathymetry levels — each polygon means "deeper than N m"
   const LEVELS = [
     ["L_0", 0],
     ["K_200", 200],
@@ -249,14 +249,14 @@ await timed("Височина, дълбочина, лед…", async () => {
   const depth = new Float32Array(W * H);
   for (const [name, meters] of LEVELS) {
     const m = rasterize([await geojson(`ne_10m_bathymetry_${name}`)], W, H);
-    // до 200 м: плитчина до брега (~100 м); по-надолу — средата на интервала
+    // down to 200 m: shallows near the coast (~100 m); deeper — the middle of the interval
     const value = meters === 0 ? 100 : meters + 500;
     for (let i = 0; i < W * H; i++) if (m[i]) depth[i] = value;
   }
   const depthSmooth = blur(depth, W, H, 3);
   const depthEnc = depthSmooth.map((d) => Math.sqrt(Math.max(0, d) / 11000) * 255);
 
-  // Лед: ледници + шелфови ледове + Антарктида
+  // Ice: glaciers + ice shelves + Antarctica
   const glaciers = rasterize([await geojson("ne_50m_glaciated_areas"), await geojson("ne_50m_antarctic_ice_shelves_polys")], W, H);
   const ice = new Float32Array(W * H);
   for (let y = 0; y < H; y++) {
@@ -269,7 +269,7 @@ await timed("Височина, дълбочина, лед…", async () => {
   writePng(path.join(OUT, "terrain.png"), W, H, [elevSmooth, depthEnc, blur(ice, W, H, 2)]);
 });
 
-// ---------- 3. Гори и пустини — по цвета на NASA Blue Marble ----------
+// ---------- 3. Forests and deserts — from the NASA Blue Marble colours ----------
 
 await timed("Гори и пустини…", () => {
   const bm = jpeg.decode(fs.readFileSync(IMG + "earth-blue-marble.jpg"), { useTArray: true });
@@ -291,9 +291,9 @@ await timed("Гори и пустини…", () => {
       else if (max === g) hue = 60 * ((b - r) / (max - min) + 2);
       else hue = 60 * ((r - g) / (max - min) + 4);
     }
-    // Гора: тъмно, наситено зелено
+    // Forest: dark, saturated green
     if (hue >= 65 && hue <= 170 && value < 0.42 && sat > 0.18) forest[i] = 255;
-    // Пустиня: светло, жълтеникаво-кафяво (пясък, гола скала)
+    // Desert: light, yellowish brown (sand, bare rock)
     else if (hue >= 15 && hue <= 55 && value > 0.5 && sat > 0.15 && sat < 0.6) desert[i] = 255;
   }
   writePng(path.join(OUT, "cover.png"), W, H, [blur(forest, W, H, 2), blur(desert, W, H, 2), new Float32Array(W * H)]);

@@ -1,10 +1,10 @@
 import { LATER_CITIES } from "./citiesLater";
 
-// Древни градове: координати (на археологическия обект) и кратка информация за изскачащия прозорец.
+// Ancient cities: coordinates (of the archaeological site) and short info for the popup.
 
 /**
- * Епохи за таймлайна. Годините са отрицателни за пр.н.е.; `from` е включително, `to` — не.
- * `label` е годините за показване, `short` — за лентата под плъзгача.
+ * Timeline eras. Years are negative for BC; `from` is inclusive, `to` is not.
+ * `label` is the year range for display, `short` is for the band under the slider.
  */
 export const ERAS = [
   { name: "Ранна бронзова епоха", from: -3000, to: -2500, label: "3000–2500 г. пр.н.е.", short: "3000–2500" },
@@ -21,18 +21,18 @@ export const ERAS = [
   { name: "Следвоенен свят, Студена война и глобализация", from: 1950, to: 2000, label: "1950–2000 г.", short: "1950–2000" },
 ];
 
-/** Година за показване: отрицателните са пр.н.е., година 0 няма — показва се като 1 г. */
+/** Year for display: negative years are BC; there is no year 0 — it is shown as 1 AD. */
 export function formatYear(year: number) {
   return year < 0 ? `${-year} г. пр.н.е.` : `${Math.max(1, year)} г.`;
 }
 
 export type City = {
   name: string;
-  /** Индекси в ERAS — епохите, в които градът се показва */
+  /** Indices into ERAS — the eras in which the city is shown */
   eras: number[];
   lat: number;
   lon: number;
-  /** Къде е днес */
+  /** Where it is today */
   place: string;
   significance: string;
   period: string;
@@ -149,7 +149,7 @@ const BRONZE_AGE_CITIES: City[] = [
       "Еламският цар Шутрук-Наххунте донася стелата на Хамурапи като плячка (XII в. пр.н.е.). Ашурбанипал разрушава града през 647 пр.н.е. Дарий I строи тук двореца си. В Библията градът е Сусан от книгата Естир.",
   },
 
-  // ---------- Средна бронзова епоха (2500–1600 г. пр.н.е.) ----------
+  // ---------- Middle Bronze Age (2500–1600 BC) ----------
   {
     name: "Вавилон",
     eras: [1, 3],
@@ -259,7 +259,7 @@ const BRONZE_AGE_CITIES: City[] = [
       "Град с дворец, крепостни стени, храмове и олтари за огън, както и голям некропол. Разкопан е от Виктор Сарианиди от 1972 г. Изоставен е, когато реката променя течението си.",
   },
 
-  // ---------- Късна бронзова епоха и преход към желязната (1600–1000 г. пр.н.е.) ----------
+  // ---------- Late Bronze Age and transition to the Iron Age (1600–1000 BC) ----------
   {
     name: "Хатуса",
     eras: [2],

@@ -78,7 +78,7 @@ canvas {
   border-top: 1px solid #444;
 }
 
-/* Лявата колона: таблото отгоре, прозорецът на града под него (със собствен скрол). */
+/* Left column: the HUD on top, the city window below it (with its own scrolling). */
 .left-column {
   position: fixed;
   left: 16px;
@@ -423,7 +423,7 @@ canvas {
   stroke: #d9a520;
 }
 
-/* --- табло: терен, знание, задача --- */
+/* --- HUD: terrain, knowledge, quest --- */
 .hud-name {
   display: flex;
   flex-direction: column;
@@ -460,7 +460,7 @@ canvas {
   color: #cfe8ff;
 }
 
-/* --- прозорец на града: въпрос и задача --- */
+/* --- city window: question and quest --- */
 .popup-section {
   margin-top: 12px;
   padding-top: 8px;
@@ -565,13 +565,13 @@ canvas {
   display: none;
 }
 
-/* --- таймлайн: заключени епохи --- */
+/* --- timeline: locked eras --- */
 .era-band.locked {
   opacity: 0.45;
   cursor: not-allowed;
 }
 
-/* --- компас: стрелка към целта --- */
+/* --- compass: arrow to the target --- */
 .target-head {
   fill: #6ec6ff;
 }
@@ -582,7 +582,7 @@ canvas {
   stroke-dasharray: 3 2;
 }
 
-/* --- наръчник с правилата --- */
+/* --- rules guide --- */
 .rules-btn {
   padding: 4px 10px;
   border: 1px solid #6b5a33;
@@ -752,7 +752,7 @@ canvas {
   background: #ffd76a;
 }
 
-/* --- запаси и търговец --- */
+/* --- supplies and merchant --- */
 .hud-inventory {
   margin-top: 6px;
   font-size: 13px;
@@ -825,7 +825,7 @@ canvas {
   color: #9fdc7c;
 }
 
-/* --- панел за тестване --- */
+/* --- debug panel --- */
 .debug-panel {
   position: fixed;
   top: 236px;
@@ -893,4 +893,15 @@ canvas {
 
 .debug-speed input {
   flex: 1;
+}
+
+/* --- hidden place --- */
+.place-popup {
+  border-color: #3fb6a8;
+}
+
+.place-popup .reward {
+  margin-top: 8px !important;
+  color: #9fe0d6;
+  font-size: 13px !important;
 }

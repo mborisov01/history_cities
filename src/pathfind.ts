@@ -1,18 +1,18 @@
-// Търсене на път по суша (A*) върху мрежа от клетки 0,25° (~28 км).
-// Цената на клетка зависи от височината: равнините са евтини, планините — много скъпи, водата — непроходима.
-// Така пътищата криволичат по долините и заобикалят планините (през тях минават само ако няма друг начин).
+// Land pathfinding (A*) on a grid of 0.25° cells (~28 km).
+// A cell's cost depends on its elevation: plains are cheap, mountains very expensive, water impassable.
+// So roads wind through valleys and go around mountains (crossing them only if there is no other way).
 
-const RES = 0.25; // градуса на клетка
+const RES = 0.25; // degrees per cell
 const W = 360 / RES;
 const H = 180 / RES;
-const KM_PER_CELL = 40075 / 360 * RES; // по меридиана
-const SEARCH_MARGIN = 12 / RES; // колко клетки извън правоъгълника между градовете може да търси
+const KM_PER_CELL = 40075 / 360 * RES; // along the meridian
+const SEARCH_MARGIN = 12 / RES; // how many cells outside the rectangle between the cities the search may use
 
-export type CostGrid = Float32Array; // 0 = непроходимо (вода)
+export type CostGrid = Float32Array; // 0 = impassable (water)
 
 /**
- * Цена на всяка клетка. isWater и elevationM се питат за центъра на клетката.
- *   < 800 м — 1, хълмове 800–1300 м — 2,5, планини > 1300 м — 14, лед — 8.
+ * Cost of every cell. isWater and elevationM are queried at the cell centre.
+ *   < 800 m — 1, hills 800–1300 m — 2.5, mountains > 1300 m — 14, ice — 8.
  */
 export function buildCostGrid(isWater: (lat: number, lon: number) => boolean, elevationM: (lat: number, lon: number) => number, isIce: (lat: number, lon: number) => boolean): CostGrid {
   const grid = new Float32Array(W * H);
@@ -34,7 +34,7 @@ const cellOf = (lat: number, lon: number) => {
   return { x, y };
 };
 
-/** Най-близката проходима клетка (градовете на брега понякога падат в морска клетка). */
+/** Nearest passable cell (coastal cities sometimes fall into a sea cell). */
 function nearestLand(grid: CostGrid, x: number, y: number) {
   for (let r = 0; r <= 3; r++) {
     for (let dy = -r; dy <= r; dy++) {
@@ -48,7 +48,7 @@ function nearestLand(grid: CostGrid, x: number, y: number) {
   return null;
 }
 
-/** Двоична купчина по приоритет (за A*). */
+/** Binary priority heap (for A*). */
 class Heap {
   private items: number[] = [];
   private prio: number[] = [];
@@ -98,13 +98,13 @@ class Heap {
 export type PathResult = { points: [number, number][]; cost: number }; // [lat, lon]
 
 /**
- * Най-евтиният път по суша между две точки (или null, ако няма — напр. различни континенти).
- * Пътят е изгладен (Чайкин) и започва/свършва точно в двете точки.
+ * The cheapest land path between two points (or null if there is none — e.g. different continents).
+ * The path is smoothed (Chaikin) and starts/ends exactly at the two points.
  */
 export function findPath(grid: CostGrid, from: [number, number], to: [number, number]): PathResult | null {
   const a0 = cellOf(from[0], from[1]);
   const b0 = cellOf(to[0], to[1]);
-  if (Math.abs(a0.x - b0.x) > W / 2) return null; // през линията на смяна на датата — не строим
+  if (Math.abs(a0.x - b0.x) > W / 2) return null; // across the date line — we don't build those
   const a = nearestLand(grid, a0.x, a0.y);
   const b = nearestLand(grid, b0.x, b0.y);
   if (!a || !b) return null;
@@ -120,7 +120,7 @@ export function findPath(grid: CostGrid, from: [number, number], to: [number, nu
   const came = new Int32Array(bw * bh).fill(-1);
   const closed = new Uint8Array(bw * bh);
   const kmX = (y: number) => KM_PER_CELL * Math.max(0.05, Math.cos(((90 - (y + 0.5) * RES) * Math.PI) / 180));
-  const h = (x: number, y: number) => Math.hypot((x - b.x) * kmX(y), (y - b.y) * KM_PER_CELL); // долна граница (цена ≥ 1)
+  const h = (x: number, y: number) => Math.hypot((x - b.x) * kmX(y), (y - b.y) * KM_PER_CELL); // lower bound (cost ≥ 1)
 
   const heap = new Heap();
   g[local(a.x, a.y)] = 0;
@@ -141,7 +141,7 @@ export function findPath(grid: CostGrid, from: [number, number], to: [number, nu
         const ny = cy + dy;
         if (nx < minX || nx > maxX || ny < minY || ny > maxY) continue;
         const c = grid[ny * W + nx];
-        if (c === 0) continue; // вода
+        if (c === 0) continue; // water
         const n = local(nx, ny);
         if (closed[n]) continue;
         const stepKm = Math.hypot(dx * kmX(cy), dy * KM_PER_CELL);
@@ -156,7 +156,7 @@ export function findPath(grid: CostGrid, from: [number, number], to: [number, nu
   }
   if (!closed[target]) return null;
 
-  // от целта назад до началото
+  // from the target back to the start
   const cells: [number, number][] = [];
   for (let n = target; n !== -1; n = came[n]) {
     const x = (n % bw) + minX;
@@ -169,7 +169,7 @@ export function findPath(grid: CostGrid, from: [number, number], to: [number, nu
   return { points: chaikin(chaikin(cells)), cost: g[target] };
 }
 
-/** Изглаждане на начупена линия (Чайкин): всеки ъгъл се „отрязва“; краищата остават. */
+/** Smoothing a polyline (Chaikin): every corner is "cut"; the ends stay. */
 function chaikin(pts: [number, number][]): [number, number][] {
   if (pts.length < 3) return pts;
   const out: [number, number][] = [pts[0]];

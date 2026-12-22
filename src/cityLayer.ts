@@ -1,14 +1,14 @@
-// Градовете върху глобуса: квадратче на земята + надпис с името, и откриване кога човечето стъпи в квадратчето.
+// Cities on the globe: a square on the ground + a name label, and detecting when the traveller steps into a square.
 
 import * as THREE from "three";
 import type { City } from "./cities";
 
 const EARTH_RADIUS_KM = 6371;
-export const CITY_SQUARE_KM = 30; // където квадратчетата се застъпват (Микена/Тиринт), печели по-близкият град
+export const CITY_SQUARE_KM = 30; // where squares overlap (Mycenae/Tiryns), the closer city wins
 
 type CityMarker = {
   city: City;
-  center: THREE.Vector3; // на единичната сфера
+  center: THREE.Vector3; // on the unit sphere
   east: THREE.Vector3;
   north: THREE.Vector3;
   square: THREE.Mesh;
@@ -29,7 +29,7 @@ function squareTexture(fill: string, border: string) {
   return t;
 }
 
-function labelSprite(text: string, worldScale: number) {
+export function labelSprite(text: string, worldScale: number) {
   const c = document.createElement("canvas");
   const g = c.getContext("2d")!;
   const font = "600 40px system-ui, sans-serif";
@@ -48,10 +48,10 @@ function labelSprite(text: string, worldScale: number) {
   const t = new THREE.CanvasTexture(c);
   t.colorSpace = THREE.SRGBColorSpace;
   const sprite = new THREE.Sprite(new THREE.SpriteMaterial({ map: t, sizeAttenuation: false, depthTest: false }));
-  const h = 0.028; // височина на надписа като част от екрана
-  // Спрайтът е в мащабирана група — делим, иначе размерът на екрана се умножава по мащаба ѝ.
+  const h = 0.028; // label height as a fraction of the screen
+  // The sprite lives in a scaled group — divide, otherwise its screen size is multiplied by the group scale.
   sprite.scale.set((h * w) / c.height / worldScale, h / worldScale, 1);
-  sprite.center.set(0.5, -0.4); // малко над квадратчето
+  sprite.center.set(0.5, -0.4); // slightly above the square
   sprite.renderOrder = 2;
   return sprite;
 }
@@ -65,14 +65,14 @@ export function latLonToVec(latDeg: number, lonDeg: number) {
 export class CityLayer {
   readonly group = new THREE.Group();
   private markers: CityMarker[] = [];
-  private era = -1; // -1 = всички епохи
+  private era = -1; // -1 = all eras
   private normalTex = squareTexture("rgba(214, 158, 46, 0.85)", "#5a3a10");
   private activeTex = squareTexture("rgba(255, 214, 90, 0.95)", "#c0392b");
   private visitedTex = squareTexture("rgba(110, 190, 90, 0.85)", "#1f4d14");
 
   /**
-   * worldScale — мащабът на групата, в която ще бъде `group` (заради надписите).
-   * isPort — градовете с пристанище получават ⚓ пред името.
+   * worldScale — the scale of the group that `group` will be added to (because of the labels).
+   * isPort — cities with a port get ⚓ in front of their name.
    */
   constructor(cities: City[], worldScale = 1, isPort: (city: City) => boolean = () => false) {
     const size = CITY_SQUARE_KM / EARTH_RADIUS_KM;
@@ -86,12 +86,12 @@ export class CityLayer {
         new THREE.MeshBasicMaterial({
           map: this.normalTex,
           transparent: true,
-          polygonOffset: true, // рисува се над терена без да "плава" над него
+          polygonOffset: true, // drawn on top of the terrain without "floating" above it
           polygonOffsetFactor: -4,
           polygonOffsetUnits: -4,
         }),
       );
-      square.position.copy(center).multiplyScalar(1 + 0.02 / EARTH_RADIUS_KM); // 20 м над сферата
+      square.position.copy(center).multiplyScalar(1 + 0.02 / EARTH_RADIUS_KM); // 20 m above the sphere
       square.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(east, north, center));
 
       const label = labelSprite(isPort(city) ? `⚓ ${city.name}` : city.name, worldScale);
@@ -102,7 +102,7 @@ export class CityLayer {
     }
   }
 
-  /** Град (от текущата епоха), в чието квадратче е точката, или null; при застъпване — най-близкият. */
+  /** City (of the current era) whose square contains the point, or null; if squares overlap — the closest one. */
   cityAt(p: THREE.Vector3) {
     const half = CITY_SQUARE_KM / 2;
     const d = new THREE.Vector3();
@@ -110,7 +110,7 @@ export class CityLayer {
     let bestDist = Infinity;
     for (const m of this.markers) {
       if (!this.isShown(m.city)) continue;
-      if (p.dot(m.center) < 0.99) continue; // далеч (> ~900 км)
+      if (p.dot(m.center) < 0.99) continue; // far away (> ~900 km)
       d.subVectors(p, m.center);
       const e = d.dot(m.east) * EARTH_RADIUS_KM;
       const n = d.dot(m.north) * EARTH_RADIUS_KM;
@@ -123,12 +123,12 @@ export class CityLayer {
   }
 
   /**
-   * Дали пътят от `from` до `to` (по сферата) минава през квадратче на град.
-   * Проверява се целият път, защото при 500 км/с за един кадър човечето минава ~8 км.
+   * Whether the path from `from` to `to` (along the sphere) passes through a city square.
+   * The whole path is checked, because at high speed the traveller can move several km per frame.
    */
   cityOnPath(from: THREE.Vector3, to: THREE.Vector3) {
     const angle = from.angleTo(to);
-    const steps = Math.max(1, Math.ceil((angle * EARTH_RADIUS_KM) / 2)); // проба на всеки ~2 км
+    const steps = Math.max(1, Math.ceil((angle * EARTH_RADIUS_KM) / 2)); // sample every ~2 km
     const p = new THREE.Vector3();
     for (let k = steps; k >= 0; k--) {
       p.copy(from).lerp(to, k / steps).normalize();
@@ -138,7 +138,7 @@ export class CityLayer {
     return null;
   }
 
-  /** Показва само градовете от дадена епоха (индекс в ERAS; -1 = всички). */
+  /** Shows only the cities of the given era (index into ERAS; -1 = all). */
   get currentEra() {
     return this.era;
   }
@@ -152,26 +152,26 @@ export class CityLayer {
     return this.era < 0 || city.eras.includes(this.era);
   }
 
-  /** Разстояние в км по повърхността. */
+  /** Distance in km along the surface. */
   static distanceKm(a: THREE.Vector3, city: City) {
     return a.angleTo(latLonToVec(city.lat, city.lon)) * EARTH_RADIUS_KM;
   }
 
   /**
-   * Маркира активния град; надписите се показват, когато камерата е достатъчно ниско
-   * и градът не е зад хоризонта. cameraPos е в единици на единичната сфера.
+   * Highlights the active city; labels are shown when the camera is low enough
+   * and the city is not behind the horizon. cameraPos is in unit-sphere units.
    */
   update(
     active: City | null,
     cameraPos: THREE.Vector3,
     isVisited: (city: City) => boolean,
-    isRevealed: (city: City) => boolean = () => true, // в мъглата на войната имената не се виждат
+    isRevealed: (city: City) => boolean = () => true, // in the fog of war the names are hidden
   ) {
     const altitudeKm = (cameraPos.length() - 1) * EARTH_RADIUS_KM;
     for (const m of this.markers) {
       (m.square.material as THREE.MeshBasicMaterial).map =
         m.city === active ? this.activeTex : isVisited(m.city) ? this.visitedTex : this.normalTex;
-      // точка от сферата се вижда от камерата, ако е пред допирателната равнина: p · C > 1
+      // a point on the sphere is visible from the camera if it is in front of the tangent plane: p · C > 1
       m.label.visible = this.isShown(m.city) && altitudeKm < 9000 && m.center.dot(cameraPos) > 1.0005 && isRevealed(m.city);
     }
   }

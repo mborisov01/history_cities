@@ -1,6 +1,6 @@
-// Маска на сушата: по географска ширина/дължина казва дали точката е в Европа, Северна Америка, друга суша или океан.
-// Данни: Natural Earth 1:50m (пакет world-atlas). Държавите се рисуват веднъж върху
-// equirectangular (lon/lat) растер и после само се чете пиксел — много по-бързо от точка-в-полигон.
+// Land mask: for a latitude/longitude tells whether the point is in Europe, North America, other land or ocean.
+// Data: Natural Earth 1:50m (world-atlas package). Countries are drawn once onto
+// an equirectangular (lon/lat) raster and then we only read pixels — much faster than point-in-polygon.
 
 import { geoEquirectangular, geoPath } from "d3-geo";
 import { feature } from "topojson-client";
@@ -13,11 +13,11 @@ export const EUROPE = 1;
 export const NORTH_AMERICA = 2;
 export const OTHER_LAND = 3;
 
-/** Ограничение по lon/lat — за държави, от които взимаме само част (напр. Русия до Урал). */
+/** lon/lat bounds — for countries of which we take only a part (e.g. Russia up to the Urals). */
 type Box = { lonMin: number; lonMax: number; latMin: number; latMax: number };
 const ANY: Box = { lonMin: -180, lonMax: 180, latMin: -90, latMax: 90 };
 
-// Европа: без задморските територии (Фр. Гвиана, Канарски о-ви, Мадейра…) → само над 34° с.ш.
+// Europe: without the overseas territories (Fr. Guiana, Canary Islands, Madeira…) → only above 34° N.
 const EUROPE_BOX: Box = { lonMin: -32, lonMax: 180, latMin: 34, latMax: 90 };
 
 const EUROPE_COUNTRIES: Record<string, Box> = {
@@ -70,7 +70,7 @@ const EUROPE_COUNTRIES: Record<string, Box> = {
   "United Kingdom": EUROPE_BOX,
   Vatican: EUROPE_BOX,
   Åland: EUROPE_BOX,
-  // Само европейските части: Русия до Урал (~60° и.д.), Турция — Източна Тракия (западно от Босфора).
+  // Only the European parts: Russia up to the Urals (~60° E), Turkey — East Thrace (west of the Bosphorus).
   Russia: { lonMin: 0, lonMax: 60, latMin: 41, latMax: 90 },
   Turkey: { lonMin: 25, lonMax: 29.1, latMin: 40.3, latMax: 43 },
 };
@@ -118,15 +118,15 @@ const NORTH_AMERICA_COUNTRIES: Record<string, Box> = Object.fromEntries(
   ].map((name) => [name, ANY]),
 );
 
-const W = 4096; // ~11 пиксела на градус
+const W = 4096; // ~11 pixels per degree
 const H = 2048;
 
 export type ContinentMask = {
-  /** Какво има в точката (OCEAN / EUROPE / NORTH_AMERICA / OTHER_LAND). */
+  /** What is at the point (OCEAN / EUROPE / NORTH_AMERICA / OTHER_LAND). */
   at(latDeg: number, lonDeg: number): number;
-  /** Прозрачна equirectangular картинка: Европа и Северна Америка в цвят, останалото прозрачно. */
+  /** Transparent equirectangular image: Europe and North America coloured, the rest transparent. */
   overlay(): HTMLCanvasElement;
-  /** Имена от списъците, които липсват в данните (за проверка). */
+  /** Names from the lists that are missing in the data (for checking). */
   missing: string[];
 };
 
@@ -149,13 +149,13 @@ export function buildContinentMask(): ContinentMask {
   const x = (lon: number) => ((lon + 180) / 360) * W;
   const y = (lat: number) => ((90 - lat) / 180) * H;
 
-  // Цялата суша → син канал (после Европа и Северна Америка се рисуват отгоре).
+  // All land → blue channel (Europe and North America are then drawn on top).
   ctx.beginPath();
   path(feature(topo, topo.objects.land as GeometryCollection));
   ctx.fillStyle = "#0000ff";
   ctx.fill();
 
-  // Европа → червен канал, Северна Америка → зелен канал.
+  // Europe → red channel, North America → green channel.
   const groups: [Record<string, Box>, string][] = [
     [EUROPE_COUNTRIES, "#ff0000"],
     [NORTH_AMERICA_COUNTRIES, "#00ff00"],

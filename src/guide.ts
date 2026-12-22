@@ -1,5 +1,5 @@
-// Наръчник с правилата: показва се при първото пускане и с бутона „❓ Правила“.
-// Числата идват от game.ts — правилата остават верни, ако се променят.
+// Rules guide: shown on the first run and via the "❓ Правила" button.
+// The numbers come from game.ts — the rules stay correct if they change.
 
 import {
   CAMEL_XP,
@@ -18,6 +18,8 @@ import {
   THIRSTY_FACTOR,
 } from "./game";
 import { ROAD_STYLES } from "./roads";
+import { ENTER_KM, HIDDEN_PLACES, SEE_KM, SENSE_KM } from "./hidden";
+import { REFILL_TO, SETTLEMENT_GOLD, WELL_WATER, XP_PER_DISCOVERY } from "./game";
 
 const SEEN_KEY = "history-cities:guide-seen";
 const t = (k: keyof typeof TRANSPORT) => `${TRANSPORT[k].icon} ${TRANSPORT[k].name.toLowerCase()} (${TRANSPORT[k].baseKmS} км/с)`;
@@ -127,6 +129,23 @@ const PAGES: { icon: string; title: string; html: string }[] = [
       без вода в пустинята — ×${THIRSTY_FACTOR}. <b>В планините</b> влизаш само с екипировка — или по пътя.</p>`,
   },
   {
+    icon: "🔎",
+    title: "Скрити места",
+    html: `
+      <p>Около Месопотамия, Египет и Арабия има <b>${HIDDEN_PLACES.length} скрити места</b> встрани от пътищата —
+      плюс кладенци из пустините. Не се виждат на картата, докато не ги забележиш:</p>
+      <ul>
+        <li>на ~${SENSE_KM} км <b>усещаш</b>, че има нещо — с посоката към него;</li>
+        <li>на ~${SEE_KM} км го <b>забелязваш</b> — появява се на картата (<b>+${XP_PER_DISCOVERY} XP</b>);</li>
+        <li>на ~${ENTER_KM} км <b>влизаш</b> в него.</li>
+      </ul>
+      <ul>
+        <li>🌴 <b>Оазис</b> — напълва водата до ${REFILL_TO}; ⛺ <b>Племе</b> — храна до ${REFILL_TO}</li>
+        <li>🐫 <b>Търговец</b> — вода, храна, екипировка</li>
+        <li>🏘️ <b>Селище</b> — ${SETTLEMENT_GOLD} 🪙 дар; ⛲ <b>Кладенец</b> — ${WELL_WATER} 💧</li>
+      </ul>`,
+  },
+  {
     icon: "🧭",
     title: "Готов ли си?",
     html: `
@@ -179,7 +198,7 @@ export class Guide {
       else if (e.code === "Escape") this.close();
       else return;
       e.preventDefault();
-      e.stopImmediatePropagation(); // стрелките в наръчника не движат човечето
+      e.stopImmediatePropagation(); // arrow keys in the guide don't move the traveller
     });
   }
 
@@ -187,7 +206,7 @@ export class Guide {
     return !this.root.hidden;
   }
 
-  /** Първо пускане — още не е виждан. */
+  /** First run — not seen yet. */
   get firstTime() {
     try {
       return !localStorage.getItem(SEEN_KEY);
@@ -209,7 +228,7 @@ export class Guide {
     try {
       localStorage.setItem(SEEN_KEY, "1");
     } catch {
-      // няма значение
+      // doesn't matter
     }
     const cb = this.onClose;
     this.onClose = null;

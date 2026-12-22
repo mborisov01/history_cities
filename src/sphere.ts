@@ -23,8 +23,9 @@ import { makeQuest, makeQuiz, type Quiz } from "./quests";
 import { Guide } from "./guide";
 import { buildRoadNetwork, RoadLayer, roadStyle, type Road } from "./roads";
 import { FogOfWar } from "./fog";
+import { HIDDEN_KINDS, HIDDEN_PLACES, HiddenLayer, generateWells, type HiddenPlace } from "./hidden";
 
-// Наръчникът с правилата — създава се първи, за да хваща клавишите преди играта.
+// The rules guide — created first so it catches keys before the game does.
 const guide = new Guide();
 
 const viewport = document.getElementById("viewport")!;
@@ -32,9 +33,9 @@ const followBox = document.getElementById("follow") as HTMLInputElement;
 const continentsBox = document.getElementById("continents") as HTMLInputElement;
 const whereEl = document.getElementById("where")!;
 
-const EARTH_RADIUS_KM = 6371; // радиусът на сферата е 1 → 1 единица = 6371 км
+const EARTH_RADIUS_KM = 6371; // the sphere radius is 1 → 1 unit = 6371 km
 
-// ---------- Сцена ----------
+// ---------- Scene ----------
 
 const renderer = new THREE.WebGLRenderer({ antialias: true });
 renderer.setPixelRatio(window.devicePixelRatio);
@@ -43,34 +44,34 @@ viewport.appendChild(renderer.domElement);
 const scene = new THREE.Scene();
 const loader = new THREE.TextureLoader();
 
-// Звездно небе (equirectangular)
+// Starry sky (equirectangular)
 loader.load("/textures/night-sky.png", (t) => {
   t.mapping = THREE.EquirectangularReflectionMapping;
   t.colorSpace = THREE.SRGBColorSpace;
   scene.background = t;
 });
 
-// Логиката (човечето, камерата) е на единична сфера; three-globe е с радиус 100,
-// затова умножаваме нашите координати по R.
+// The logic (traveller, camera) works on a unit sphere; three-globe has radius 100,
+// so we multiply our coordinates by R.
 const R = 100;
 
-const camera = new THREE.PerspectiveCamera(40, 1, 0.02, 2000); // малък near — камерата може да слезе на няколко км
+const camera = new THREE.PerspectiveCamera(40, 1, 0.02, 2000); // small near plane — the camera can come down to a few km
 scene.add(camera);
 scene.add(new THREE.AmbientLight(0xffffff, 1.2));
 const sun = new THREE.DirectionalLight(0xffffff, 2.2);
-sun.position.set(1, 1.5, 2); // светлината е закачена за камерата — видимата страна винаги е осветена
+sun.position.set(1, 1.5, 2); // the light is attached to the camera — the visible side is always lit
 camera.add(sun);
 
-/** Група в мащаба на единичната сфера — човечето и слоят с континентите живеят тук. */
+/** Group in unit-sphere scale — the traveller and the continents layer live here. */
 const unitWorld = new THREE.Group();
 unitWorld.scale.setScalar(R);
 scene.add(unitWorld);
 
-// ---------- Земята ----------
+// ---------- The Earth ----------
 
-// Повърхността: собствено оцветяване в шейдър (src/earthMaterial.ts) — не се пикселизира при приближаване.
-// Когато картата се зареди, започва спускането от целия глобус към човечето.
-// Ако наръчникът е отворен, спускането изчаква затварянето му.
+// The surface: our own shader colouring (src/earthMaterial.ts) — no pixelation when zooming in.
+// Once the map has loaded, the descent from the whole globe to the traveller starts.
+// If the guide is open, the descent waits until it is closed.
 let mapReady = false;
 function maybeStartIntro() {
   if (mapReady && !guide.isOpen) startIntro();
@@ -84,7 +85,7 @@ unitWorld.add(
 document.getElementById("rules")!.addEventListener("click", () => guide.open());
 if (guide.firstTime) guide.open(maybeStartIntro);
 
-// От three-globe ползваме само атмосферата (сиянието по ръба).
+// From three-globe we only use the atmosphere (the glow around the edge).
 const globe = new ThreeGlobe({ animateIn: false })
   .showGlobe(false)
   .showAtmosphere(true)
@@ -93,7 +94,7 @@ const globe = new ThreeGlobe({ animateIn: false })
 console.assert(globe.getGlobeRadius() === R, "three-globe radius");
 scene.add(globe);
 
-// Маска на сушата (за "къде съм" и плуване) + полупрозрачен слой с двата континента.
+// Land mask (for "where am I" and water) + semi-transparent layer with the two continents.
 const mask = buildContinentMask();
 if (mask.missing.length) console.warn("Липсващи държави в данните:", mask.missing);
 
@@ -104,7 +105,7 @@ const continentsLayer = (() => {
     new THREE.SphereGeometry(1.0004, 192, 96),
     new THREE.MeshBasicMaterial({ map: texture, transparent: true, opacity: 0.45, depthWrite: false }),
   );
-  // SphereGeometry започва от дължина −180° по оста −X; при нас 0° е към +Z, затова завъртаме.
+  // SphereGeometry starts at longitude −180° on the −X axis; ours has 0° towards +Z, so we rotate.
   mesh.rotation.y = -Math.PI / 2;
   unitWorld.add(mesh);
   return mesh;
@@ -113,7 +114,7 @@ const applyContinents = () => (continentsLayer.visible = continentsBox.checked);
 continentsBox.addEventListener("change", applyContinents);
 applyContinents();
 
-// latLonToVec (в cityLayer.ts): ос Y е към Северния полюс, дължина 0° е към +Z, източните дължини са към +X.
+// latLonToVec (in cityLayer.ts): the Y axis points to the North Pole, longitude 0° towards +Z, eastern longitudes towards +X.
 
 function toLatLon(v: THREE.Vector3) {
   return {
@@ -122,28 +123,28 @@ function toLatLon(v: THREE.Vector3) {
   };
 }
 
-// ---------- Човечето ----------
+// ---------- The traveller ----------
 
-const PERSON_HEIGHT = 10 / EARTH_RADIUS_KM; // 10 км
-// Начало: Месопотамия, между Урук и Ур — или ?start=ШИРИНА,ДЪЛЖИНА в адреса (напр. ?start=42.7,23.32)
+const PERSON_HEIGHT = 4 / EARTH_RADIUS_KM; // 4 km — makes the world feel big
+// Start: Mesopotamia, between Uruk and Ur — or ?start=LAT,LON in the URL (e.g. ?start=42.7,23.32)
 const START = (() => {
   const [lat, lon] = (new URLSearchParams(location.search).get("start") ?? "").split(",").map(Number);
-  return Number.isFinite(lat) && Number.isFinite(lon) ? { lat, lon } : { lat: 31.15, lon: 45.85 };
+  return Number.isFinite(lat) && Number.isFinite(lon) ? { lat, lon } : { lat: 31.12, lon: 45.75 };
 })();
 
 const progress = new Progress();
 const walker = new Walker(PERSON_HEIGHT);
 walker.placeAt(latLonToVec(START.lat, START.lon));
 unitWorld.add(walker.object);
-// Терен под човечето (пустиня, гора, планина…) — влияе на скоростта; от него се строят и пътищата.
+// Terrain under the traveller (desert, forest, mountain…) — affects speed; roads are also built from it.
 const terrainReady = loadTerrain();
 
-// Състояние за текущия кадър: с какво се движи и по какъв терен.
+// State for the current frame: what we travel with and on what terrain.
 let transportNow: TransportKind = "foot";
 let terrainNow: TerrainKind | null = "grass";
 let speedNowKmS = 0;
 
-// ---------- Табло: транспорт, XP, скорост, цели; съобщения ----------
+// ---------- HUD: transport, XP, speed, goals; messages ----------
 
 const $ = (id: string) => document.getElementById(id)!;
 const hud = {
@@ -183,7 +184,7 @@ function updateHud() {
   const hungry = food <= 0 && usesSupplies(transportNow);
   setText(
     hud.inventory,
-    `🪙 ${progress.gold}   💧 ${water}   🍞 ${food}   🧗 ${progress.gear ? "✓" : "—"}${hungry ? "   · гладен ×0.5" : ""}${thirsty ? "   · жаден ×0.4" : ""}`,
+    `🪙 ${progress.gold}   💧 ${water}   🍞 ${food}   🧗 ${progress.gear ? "✓" : "—"}   🔎 ${progress.discoveredCount}/${hiddenLayer.count}${hungry ? "   · гладен ×0.5" : ""}${thirsty ? "   · жаден ×0.4" : ""}`,
   );
   hud.inventory.classList.toggle("warn", hungry || thirsty);
   setText(hud.speed, `${Math.round(speedNowKmS)} км/с`);
@@ -191,7 +192,7 @@ function updateHud() {
   setText(hud.goal, progress.nextGoal);
   hud.bar.style.width = `${Math.round(progress.goalProgress * 100)}%`;
 
-  // знание → следващата епоха
+  // knowledge → the next era
   const frontier = progress.unlockedEra;
   if (frontier >= ERAS.length - 1) {
     setText(hud.knowledge, "📜 Всички епохи са отключени");
@@ -202,7 +203,7 @@ function updateHud() {
     hud.kbar.style.width = `${Math.round((k / KNOWLEDGE_TO_UNLOCK) * 100)}%`;
   }
 
-  // задача
+  // quest
   const q = progress.quest;
   if (!q) {
     setText(hud.quest, "📦 Няма задача — влез в град, за да вземеш поръчка");
@@ -219,9 +220,10 @@ function toast(event: GameEvent) {
   el.className = `toast ${event.kind}`;
   el.textContent = event.text;
   toasts.append(el);
-  const long = event.kind === "mount" || event.text.startsWith("🔓");
-  setTimeout(() => el.classList.add("hide"), long ? 4500 : 2600);
-  setTimeout(() => el.remove(), long ? 5200 : 3300);
+  // the "something nearby" hints stay longest — so there is time to see the direction
+  const ms = event.kind === "sense" ? 8000 : event.kind === "mount" || event.text.startsWith("🔓") ? 4500 : 2600;
+  setTimeout(() => el.classList.add("hide"), ms);
+  setTimeout(() => el.remove(), ms + 700);
 }
 
 function showEvents(events: GameEvent[]) {
@@ -233,6 +235,7 @@ function showEvents(events: GameEvent[]) {
 $("hud-reset").addEventListener("click", () => {
   if (!confirm("Да започнем ли играта отначало? XP, знанието, животните и задачата ще се загубят.")) return;
   progress.reset();
+  showPlace(null);
   fog.reset();
   fog.reveal(walker.position);
   yearInput.value = String(STEPS_PER_ERA / 2);
@@ -242,16 +245,16 @@ $("hud-reset").addEventListener("click", () => {
   updateHud();
 });
 
-// ---------- Древните градове ----------
+// ---------- Ancient cities ----------
 
-// ---------- Вода, пристанища, пътища ----------
+// ---------- Water, ports, roads ----------
 
 const isWaterAt = (p: THREE.Vector3) => {
   const { lat, lon } = toLatLon(p);
   return mask.at(lat, lon) === OCEAN;
 };
 
-/** Пристанище: градът е на брега — до ~18 км от него има море. */
+/** Port: the city is on the coast — there is sea within ~18 km of it. */
 const ports = new Set(
   CITIES.filter((c) => {
     const center = latLonToVec(c.lat, c.lon);
@@ -276,17 +279,21 @@ const isPort = (c: City) => ports.has(c.name);
 const cityLayer = new CityLayer(CITIES, R, isPort);
 unitWorld.add(cityLayer.group);
 
-/** Пристанище (от текущата епоха), в чието квадратче е точката. */
+// Hidden places (oases, tribes, merchants) — visible once you discover them.
+const hiddenLayer = new HiddenLayer(R);
+unitWorld.add(hiddenLayer.group);
+
+/** Port (of the current era) whose square contains the point. */
 function portAt(p: THREE.Vector3) {
   const city = cityLayer.cityAt(p);
   return city && isPort(city) ? city : null;
 }
 
-// Пътищата се строят за всяка епоха от нейните градове (и се пазят); изминатото е в progress.roads.
+// Roads are built per era from its cities (and cached); what has been travelled is in progress.roads.
 const roadLayer = new RoadLayer(progress.roads);
 unitWorld.add(roadLayer.group);
 const roadNetworks = new Map<number, Road[]>();
-let costGrid: CostGrid | null = null; // цена на преминаване (за търсене на път) — след като се зареди релефът
+let costGrid: CostGrid | null = null; // traversal cost (for pathfinding) — once the relief has loaded
 function showRoads(era: number) {
   if (!costGrid) {
     roadLayer.show([], era);
@@ -298,22 +305,27 @@ function showRoads(era: number) {
 terrainReady.then(() => {
   costGrid = buildCostGrid((lat, lon) => mask.at(lat, lon) === OCEAN, elevationAt, isIceAt);
   showRoads(cityLayer.currentEra);
+  // wells across the deserts — away from cities and other hidden places
+  hiddenLayer.add(
+    generateWells((lat, lon) => mask.at(lat, lon) !== OCEAN && terrainAt(lat, lon) === "desert", [...CITIES, ...HIDDEN_PLACES]),
+  );
 });
 
-// Мъгла на войната: неизследваното е скрито; около пътешественика се разкрива ~200 км.
+// Fog of war: unexplored areas are hidden; ~200 km around the traveller are revealed.
 const fog = new FogOfWar();
 unitWorld.add(fog.mesh);
 fog.reveal(walker.position);
 
-// ---------- Режим за тестване (F2 или ?debug в адреса) ----------
+// ---------- Debug mode (F2 or ?debug in the URL) ----------
 
 const DEBUG_KEY = "history-cities:debug";
 const debug = (() => {
-  const d = { noFog: false, noclip: false, speed: 1 };
+  // revealAll: shows everything on the map (no fog + all hidden places), without giving XP
+  const d = { noFog: false, noclip: false, speed: 1, revealAll: false };
   try {
     Object.assign(d, JSON.parse(localStorage.getItem(DEBUG_KEY) ?? "{}"));
   } catch {
-    // няма значение
+    // doesn't matter
   }
   return d;
 })();
@@ -321,12 +333,13 @@ const saveDebug = () => {
   try {
     localStorage.setItem(DEBUG_KEY, JSON.stringify(debug));
   } catch {
-    // няма значение
+    // doesn't matter
   }
 };
-fog.enabled = !debug.noFog;
+const applyFog = () => (fog.enabled = !debug.noFog && !debug.revealAll);
+applyFog();
 
-/** На кораб ли е (по вода може само с кораб — качва се и слиза на пристанище). */
+/** Is the traveller on a ship (water can only be crossed by ship — board and leave at a port). */
 let onWater = isWaterAt(walker.position);
 let roadNow: Road | null = null;
 let lastHint = 0;
@@ -339,15 +352,15 @@ function hint(text: string) {
 }
 
 /**
- * Придвижване с правилата: във вода се влиза само от пристанище (качваш се на кораб),
- * а от кораба се слиза само на пристанище. Самолетът лети навсякъде.
+ * Moving with the rules: you can only enter water from a port (boarding a ship),
+ * and only leave the ship at a port. The plane flies anywhere.
  */
 function moveWalker(dt: number) {
   const before = walker.position.clone();
   walker.update(dt, readInput(), speedNowKmS / EARTH_RADIUS_KM);
   const water = isWaterAt(walker.position);
   if (transportNow === "plane" || debug.noclip) {
-    onWater = water; // самолетът (и режимът „минаване навсякъде“) не се спира от брега
+    onWater = water; // the plane (and the "walk anywhere" mode) are not stopped by the coast
   } else if (water !== onWater) {
     const port = portAt(walker.position) ?? portAt(before);
     if (port) {
@@ -355,7 +368,7 @@ function moveWalker(dt: number) {
       const ship = TRANSPORT[progress.seaKind(cityLayer.currentEra)];
       toast({ kind: "quest", text: onWater ? `⚓ Качи се на ${ship.name.toLowerCase()} в ${port.name}` : `⚓ Слезе на пристанище ${port.name}` });
     } else {
-      // не може: връщаме го назад
+      // not allowed: move back
       walker.position.copy(before);
       walker.heading.addScaledVector(before, -walker.heading.dot(before)).normalize();
       hint(onWater ? "⚓ Можеш да слезеш само на пристанище" : "🌊 Не можеш да плуваш — качи се на кораб в пристанище ⚓");
@@ -363,13 +376,13 @@ function moveWalker(dt: number) {
   }
   walker.onWater = onWater;
 
-  // път под краката: по-бързо; изминатите отсечки стават зелени
+  // road underfoot: faster; travelled segments turn green
   const r = !onWater && transportNow !== "plane" ? roadLayer.roadAt(walker.position) : null;
   roadNow = r?.road ?? null;
   if (r?.changed) progress.saveSoon();
 
   if (!onWater && usesSupplies(transportNow)) {
-    // планини: без екипировка не се влиза в тях (освен по път)
+    // mountains: no entry without gear (except on a road)
     const here = toLatLon(walker.position);
     const was = toLatLon(before);
     if (!debug.noclip && !progress.gear && !roadNow && terrainAt(here.lat, here.lon) === "mountain" && terrainAt(was.lat, was.lon) !== "mountain") {
@@ -378,16 +391,16 @@ function moveWalker(dt: number) {
       hint("⛰️ Нужна е планинска екипировка (🧗 при търговец) — или върви по пътя");
       return;
     }
-    // запаси: храна по суша, вода в пустинята
+    // supplies: food on land, water in the desert
     const km = before.angleTo(walker.position) * EARTH_RADIUS_KM;
     if (km > 0) showEvents(progress.consume(km, terrainNow === "desert"));
   }
 }
 
 const popup = document.getElementById("city-popup")!;
-const CLOSE_AFTER_KM = 300; // прозорецът се затваря сам, когато човечето се отдалечи
+const CLOSE_AFTER_KM = 300; // the window closes on its own when the traveller moves away
 let openCity: City | null = null;
-let dismissedCity: City | null = null; // затворен с ×: не се отваря пак, докато човечето е в квадратчето
+let dismissedCity: City | null = null; // closed with ×: it doesn't reopen while the traveller is in the square
 
 const q = (sel: string) => popup.querySelector(sel) as HTMLElement;
 
@@ -395,6 +408,7 @@ function showPopup(city: City | null) {
   openCity = city;
   popup.hidden = !city;
   if (!city) return;
+  showPlace(null);
   q("h2").textContent = city.name;
   q(".place").textContent = city.place;
   q(".significance").textContent = city.significance;
@@ -407,7 +421,7 @@ function showPopup(city: City | null) {
   popup.scrollTop = 0;
 }
 
-/** Въпросът за града: 4 отговора, един опит. Верният дава знание, което отключва епохите. */
+/** The city question: 4 answers, one attempt. A correct answer gives knowledge, which unlocks eras. */
 function renderQuiz(city: City) {
   const era = cityLayer.currentEra;
   const quiz: Quiz = makeQuiz(city, era);
@@ -444,7 +458,7 @@ function renderQuiz(city: City) {
 
 let questOffer: ReturnType<typeof makeQuest> = null;
 
-/** Поръчка от търговец в града — или информация за текущата задача. */
+/** A merchant's order in the city — or info about the current quest. */
 function renderQuest(city: City) {
   const era = cityLayer.currentEra;
   const text = q(".quest-text");
@@ -468,10 +482,16 @@ function renderQuest(city: City) {
   accept.hidden = false;
 }
 
-/** Търговец в по-големите градове: вода, храна, планинска екипировка. */
+/** Merchant in the larger cities: water, food, mountain gear. */
 function renderShop(city: City) {
+  renderShopIn(popup, hasMerchant(city));
+}
+
+/** The merchant in a window (of a city or a hidden place). */
+function renderShopIn(root: HTMLElement, enabled: boolean) {
+  const q = (sel: string) => root.querySelector(sel) as HTMLElement;
   const section = q(".popup-section.shop");
-  section.hidden = !hasMerchant(city);
+  section.hidden = !enabled;
   if (section.hidden) return;
   const owned = (item: ShopItem) =>
     item === "gear" ? (progress.gear ? "имаш" : "нямаш") : `у теб: ${Math.ceil(item === "water" ? progress.water : progress.food)}`;
@@ -490,7 +510,7 @@ function renderShop(city: City) {
       buy.addEventListener("click", () => {
         const error = progress.buy(item);
         q(".shop-msg").textContent = error ?? `Купи: ${it.icon} ${it.name}`;
-        renderShop(city);
+        renderShopIn(root, enabled);
         updateHud();
       });
       row.append(label, buy);
@@ -516,15 +536,15 @@ popup.querySelector(".close")!.addEventListener("click", () => {
   showPopup(null);
 });
 
-// ---------- Таймлайн: показва само градовете от избраната епоха ----------
+// ---------- Timeline: shows only the cities of the selected era ----------
 
 const yearInput = document.getElementById("year") as HTMLInputElement;
 const yearLabel = document.getElementById("year-label")!;
 const eraLabel = document.getElementById("era-label")!;
 const eraBands = document.getElementById("era-bands")!;
 
-// Всяка епоха заема еднаква част от плъзгача (иначе 1950–2000 г. щеше да е 1% от него).
-// Стойност v ∈ [0, 100·N]: епоха = ⌊v/100⌋, а в нея годината се мени линейно.
+// Every era takes an equal part of the slider (otherwise 1950–2000 would be 1% of it).
+// Value v ∈ [0, 100·N]: era = ⌊v/100⌋, and within it the year changes linearly.
 const STEPS_PER_ERA = 100;
 yearInput.min = "0";
 yearInput.max = String(ERAS.length * STEPS_PER_ERA);
@@ -537,7 +557,7 @@ function sliderToYear(v: number) {
   return { era, year: Math.round(from + t * (to - from)) };
 }
 
-// Ленти под плъзгача; клик избира средата на епохата. Заключените (🔒) се отключват със знание.
+// Bands under the slider; a click picks the middle of the era. Locked ones (🔒) are unlocked with knowledge.
 ERAS.forEach((era, i) => {
   const band = document.createElement("button");
   band.dataset.era = String(i);
@@ -566,7 +586,7 @@ function refreshBands() {
 refreshBands();
 
 function applyYear() {
-  // не след последната отключена епоха
+  // not past the last unlocked era
   const maxValue = progress.unlockedEra >= ERAS.length - 1 ? ERAS.length * STEPS_PER_ERA : (progress.unlockedEra + 1) * STEPS_PER_ERA - 1;
   if (Number(yearInput.value) > maxValue) yearInput.value = String(maxValue);
   const { era, year } = sliderToYear(Number(yearInput.value));
@@ -578,12 +598,79 @@ function applyYear() {
   cityLayer.setEra(era);
   showRoads(era);
   if (openCity && !cityLayer.isShown(openCity)) showPopup(null);
-  else if (openCity) showPopup(openCity); // въпросът и задачата са за епохата
+  else if (openCity) showPopup(openCity); // the question and the quest depend on the era
 }
 yearInput.addEventListener("input", applyYear);
-// след влачене фокусът се връща на картата, за да работят стрелките за ходене
+// after dragging, focus goes back to the map so the arrow keys move the traveller
 yearInput.addEventListener("change", () => yearInput.blur());
 applyYear();
+
+// ---------- Hidden places: discovery, window, hints ----------
+
+const placePopup = $("place-popup");
+const pq = (sel: string) => placePopup.querySelector(sel) as HTMLElement;
+let openPlace: HiddenPlace | null = null;
+let insidePlace: HiddenPlace | null = null; // the place whose circle the traveller is in now
+const sensedHints = new Set<string>(); // places that already had a hint (this session)
+const SENSE_HINT_GAP_MS = 4000;
+let lastSenseHint = -Infinity;
+const DIRECTION_WORDS = ["на север", "на североизток", "на изток", "на югоизток", "на юг", "на югозапад", "на запад", "на северозапад"];
+const PLACE_REWARD: Record<HiddenPlace["kind"], string> = {
+  oasis: "💧 Тук винаги можеш да напълниш водата (до 8).",
+  tribe: "🍞 Племето винаги ще те нагости (храна до 8).",
+  trader: "🛒 Търговецът продава вода, храна и екипировка.",
+  settlement: "🪙 Жителите даряват пътниците с 5 жълтици (веднъж).",
+  well: "💧 Малко вода за меховете (+3, веднъж).",
+};
+
+function showPlace(place: HiddenPlace | null) {
+  openPlace = place;
+  placePopup.hidden = !place;
+  if (!place) return;
+  if (openCity) showPopup(null);
+  const kind = HIDDEN_KINDS[place.kind];
+  pq("h2").textContent = `${kind.icon} ${place.name}`;
+  pq(".place").textContent = `${kind.title} · скрито място`;
+  pq(".significance").textContent = place.description;
+  pq(".reward").textContent = PLACE_REWARD[place.kind];
+  pq(".shop-msg").textContent = "";
+  renderShopIn(placePopup, place.kind === "trader");
+}
+pq(".close").addEventListener("click", () => showPlace(null));
+
+function updatePlaces() {
+  // spotted from afar (SEE_KM): they appear on the map
+  for (const seen of hiddenLayer.seen(walker.position, (pl) => progress.isDiscovered(pl))) showEvents(progress.spotPlace(seen));
+  // entering (ENTER_KM): reward and window
+  const place = hiddenLayer.placeAt(walker.position);
+  if (place && place !== insidePlace) {
+    showEvents(progress.enterPlace(place));
+    showPlace(place);
+  }
+  insidePlace = place;
+  if (openPlace && walker.position.angleTo(latLonToVec(openPlace.lat, openPlace.lon)) * EARTH_RADIUS_KM > 150) showPlace(null);
+
+  // hint: the nearest undiscovered place nearby — with the direction to it.
+  // One at a time (with a pause) so they don't pile up; wells get no hints.
+  const now = performance.now();
+  if (now - lastSenseHint > SENSE_HINT_GAP_MS) {
+    const near = hiddenLayer
+      .sensed(walker.position, (pl) => progress.isDiscovered(pl))
+      .filter((pl) => pl.kind !== "well" && !sensedHints.has(pl.id))
+      .map((pl) => ({ pl, d: walker.position.angleTo(latLonToVec(pl.lat, pl.lon)) }))
+      .sort((a, b) => a.d - b.d)[0]?.pl;
+    if (near) {
+      sensedHints.add(near.id);
+      lastSenseHint = now;
+      const t = latLonToVec(near.lat, near.lon);
+      const dir = t.clone().addScaledVector(walker.position, -t.dot(walker.position));
+      const bearing = dir.lengthSq() > 1e-12 ? bearingOf(walker.position, dir.normalize()) : null;
+      const where = bearing === null ? "" : ` — ${DIRECTION_WORDS[Math.round(bearing / 45) % 8]}`;
+      toast({ kind: "sense", text: `${HIDDEN_KINDS[near.kind].icon} ${HIDDEN_KINDS[near.kind].sense}${where}` });
+    }
+  }
+  hiddenLayer.update((pl) => debug.revealAll || progress.isDiscovered(pl), cameraUnit.copy(camera.position).divideScalar(R));
+}
 
 const previousPosition = walker.position.clone();
 
@@ -594,7 +681,7 @@ function updateCities() {
     const events = progress.visit(stepped, era);
     if (events.length) {
       showEvents(events);
-      if (openCity === stepped) renderQuest(stepped); // доставката е тук — нова поръчка
+      if (openCity === stepped) renderQuest(stepped); // the delivery is here — a new order
     }
   }
   if (stepped !== dismissedCity) dismissedCity = null;
@@ -604,13 +691,13 @@ function updateCities() {
     openCity,
     cameraUnit.copy(camera.position).divideScalar(R),
     (city) => progress.hasVisited(city, cityLayer.currentEra),
-    (city) => debug.noFog || fog.isRevealed(city.lat, city.lon),
+    (city) => debug.noFog || debug.revealAll || fog.isRevealed(city.lat, city.lon),
   );
   previousPosition.copy(walker.position);
 }
 const cameraUnit = new THREE.Vector3();
 
-// Маркер над човечето с постоянен размер на екрана — вижда се и когато то е твърде малко.
+// Marker above the traveller with a constant screen size — visible even when the traveller is tiny.
 const marker = (() => {
   const c = document.createElement("canvas");
   c.width = c.height = 64;
@@ -619,7 +706,7 @@ const marker = (() => {
   g.strokeStyle = "#fff";
   g.lineWidth = 5;
   g.beginPath();
-  g.moveTo(32, 60); // връх надолу — сочи човечето
+  g.moveTo(32, 60); // tip pointing down — at the traveller
   g.lineTo(10, 24);
   g.arc(32, 24, 22, Math.PI, 0);
   g.closePath();
@@ -629,22 +716,22 @@ const marker = (() => {
   texture.colorSpace = THREE.SRGBColorSpace;
   const sprite = new THREE.Sprite(new THREE.SpriteMaterial({ map: texture, sizeAttenuation: false, depthTest: false }));
   sprite.scale.set(0.035, 0.035, 1);
-  sprite.center.set(0.5, 0); // долният край на картинката е на позицията
+  sprite.center.set(0.5, 0); // the bottom edge of the image is at the position
   sprite.renderOrder = 1;
   scene.add(sprite);
   return sprite;
 })();
 
-// Натиснати клавиши → вход за човечето
+// Pressed keys → traveller input
 const keys = new Set<string>();
 const CONTROL_KEYS = ["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "KeyW", "KeyA", "KeyS", "KeyD"];
 window.addEventListener("keydown", (e) => {
   if (guide.isOpen) return;
   if (CONTROL_KEYS.includes(e.code)) {
     e.preventDefault();
-    setFollow(true); // ходенето връща камерата при човечето
+    setFollow(true); // walking brings the camera back to the traveller
     if (introPending) {
-      // нетърпелив играч: прескачаме спускането (плавно)
+      // impatient player: skip the descent (smoothly)
       stopIntro();
       altitudeGoal = PLAY_ALTITUDE;
       tilt = DEFAULT_TILT;
@@ -667,7 +754,7 @@ function readInput(): WalkInput {
 
 const PLACE_NAMES = ["🌊 Океан", "🟩 Европа", "🟧 Северна Америка", "⛰️ Суша"];
 
-/** Вода или суша, какъв терен, с какво се движи и колко бързо — за текущия кадър. */
+/** Water or land, which terrain, what we travel with and how fast — for the current frame. */
 function updateTransport() {
   const { lat, lon } = toLatLon(walker.position);
   terrainNow = onWater ? null : terrainAt(lat, lon);
@@ -687,34 +774,34 @@ function updateWhere() {
   whereEl.textContent = `${f(lat)}° ${lat >= 0 ? "с.ш." : "ю.ш."}, ${f(lon)}° ${lon >= 0 ? "и.д." : "з.д."} · ${PLACE_NAMES[kind]}${city}`;
 }
 
-// ---------- Камера ----------
+// ---------- Camera ----------
 
-// Камерата гледа към точка на повърхността — „фокус“ — от височина `altitude`, наклонена на `tilt`
-// от вертикалата и завъртяна на `yaw` спрямо посоката `focusHeading`.
-// При следене фокусът е човечето; при свободна навигация (ляв бутон) се мести с мишката.
-// Всичко тук е в единици на единичната сфера; накрая се умножава по R.
-//   ляв бутон + влачене  — местене по картата (свободна навигация)
-//   десен бутон + влачене — завъртане (yaw) и наклон (tilt)
-//   колелце              — височина
+// The camera looks at a point on the surface — the "focus" — from height `altitude`, tilted by `tilt`
+// from the vertical and rotated by `yaw` relative to the direction `focusHeading`.
+// When following, the focus is the traveller; in free navigation (left button) it moves with the mouse.
+// Everything here is in unit-sphere units; at the end it is multiplied by R.
+//   left button + drag  — move around the map (free navigation)
+//   right button + drag — rotate (yaw) and tilt
+//   wheel               — height
 const MIN_TILT = 0;
 const MAX_TILT = THREE.MathUtils.degToRad(85);
 const DEFAULT_TILT = THREE.MathUtils.degToRad(35);
-const MIN_ALTITUDE = 30 / EARTH_RADIUS_KM;
+const MIN_ALTITUDE = 12 / EARTH_RADIUS_KM;
 const MAX_ALTITUDE = 4;
-const PLAY_ALTITUDE = 400 / EARTH_RADIUS_KM; // височина при игра: ~400 км
-const INTRO_ALTITUDE = 3.2; // в началото се вижда цялото кълбо
+const PLAY_ALTITUDE = 160 / EARTH_RADIUS_KM; // play height: ~160 km
+const INTRO_ALTITUDE = 3.2; // at the start the whole globe is visible
 const INTRO_DELAY_MS = 700;
 const INTRO_DURATION_MS = 3500;
 let tilt = 0;
 let yaw = 0;
 let altitude = INTRO_ALTITUDE;
-let altitudeGoal = INTRO_ALTITUDE; // колелцето мени целта, а височината плавно я следва
-// Плавен преход на камерата (при връщане към човечето); иначе камерата стои точно на мястото си,
-// за да не изостава при бързо яздене.
+let altitudeGoal = INTRO_ALTITUDE; // the wheel changes the target, and the height follows it smoothly
+// Smooth camera transition (when returning to the traveller); otherwise the camera stays exactly in place
+// so it doesn't lag behind when riding fast.
 let smoothUntil = 0;
 const smoothCamera = () => (smoothUntil = performance.now() + 1200);
-// Начално спускане от целия глобус до човечето (след като картата се зареди);
-// спира, ако потребителят се намеси.
+// Initial descent from the whole globe to the traveller (after the map has loaded);
+// stops if the user interacts.
 let introStart: number | null = null;
 let introPending = true;
 function startIntro() {
@@ -728,15 +815,15 @@ const stopIntro = () => {
 function updateIntro(now: number) {
   if (introStart === null) return;
   const t = THREE.MathUtils.clamp((now - introStart) / INTRO_DURATION_MS, 0, 1);
-  const e = t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2; // плавно начало и край
+  const e = t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2; // ease in and out
   altitude = altitudeGoal = Math.exp(THREE.MathUtils.lerp(Math.log(INTRO_ALTITUDE), Math.log(PLAY_ALTITUDE), e));
   tilt = THREE.MathUtils.lerp(0, DEFAULT_TILT, e);
   if (t >= 1) stopIntro();
 }
-const focus = walker.position.clone(); // точката, към която гледаме
-const focusHeading = walker.heading.clone(); // "напред" при yaw = 0 (допирателен вектор)
-const lookTarget = new THREE.Vector3(); // плавно следва focus (в мащаба на сцената)
-const viewForward = new THREE.Vector3(); // посоката "нагоре по екрана", по повърхността
+const focus = walker.position.clone(); // the point we look at
+const focusHeading = walker.heading.clone(); // "forward" at yaw = 0 (tangent vector)
+const lookTarget = new THREE.Vector3(); // smoothly follows focus (in scene scale)
+const viewForward = new THREE.Vector3(); // the "up the screen" direction, along the surface
 const viewRight = new THREE.Vector3();
 
 function updateViewVectors() {
@@ -755,13 +842,13 @@ function eyePosition(out: THREE.Vector3) {
     .multiplyScalar(R);
 }
 
-/** "Горе" на екрана: перпендикулярно на погледа, в равнината на вертикалата и посоката. */
+/** Screen "up": perpendicular to the view, in the plane of the vertical and the direction. */
 function eyeUp(out: THREE.Vector3) {
   return out.copy(focus).multiplyScalar(Math.sin(tilt)).addScaledVector(viewForward, Math.cos(tilt));
 }
 
-/** Мести фокуса по сферата: по `along` на `angle` радиана (посоката се пренася заедно с него). */
-// ---------- Компас ----------
+/** Moves the focus along the sphere: along `along` by `angle` radians (the direction is carried along). */
+// ---------- Compass ----------
 
 const compass = document.getElementById("compass")!;
 const compassRose = document.getElementById("compass-rose")!;
@@ -772,8 +859,8 @@ const DIRECTIONS = ["С", "СИ", "И", "ЮИ", "Ю", "ЮЗ", "З", "СЗ"];
 const compassLetters = [...compassRose.querySelectorAll("text")];
 
 /**
- * Азимут (в градуси, по часовниковата стрелка от севера) на допирателен вектор `dir` в точка `at`.
- * Връща null на самия полюс, където посоките не са определени.
+ * Bearing (degrees, clockwise from north) of tangent vector `dir` at point `at`.
+ * Returns null at the pole itself, where directions are undefined.
  */
 function bearingOf(at: THREE.Vector3, dir: THREE.Vector3) {
   const east = new THREE.Vector3(0, 1, 0).cross(at);
@@ -785,17 +872,17 @@ function bearingOf(at: THREE.Vector3, dir: THREE.Vector3) {
 
 function updateCompass() {
   updateViewVectors();
-  const view = bearingOf(focus, viewForward); // накъде е "нагоре" на екрана
-  const heading = bearingOf(walker.position, walker.heading); // накъде гледа човечето
+  const view = bearingOf(focus, viewForward); // which way is "up" on the screen
+  const heading = bearingOf(walker.position, walker.heading); // which way the traveller faces
   if (view !== null) {
     compassRose.setAttribute("transform", `rotate(${-view} 50 50)`);
-    // буквите се движат с розата, но остават изправени
+    // the letters move with the rose but stay upright
     for (const t of compassLetters) t.setAttribute("transform", `rotate(${view} ${t.getAttribute("x")} ${t.getAttribute("y")})`);
   }
   if (view !== null && heading !== null) compassNeedle.setAttribute("transform", `rotate(${heading - view} 50 50)`);
   compassText.textContent = heading === null ? "полюс" : `${DIRECTIONS[Math.round(heading / 45) % 8]} · ${Math.round(heading)}°`;
 
-  // синя стрелка: посоката към целта на задачата (по големия кръг)
+  // blue arrow: direction to the quest target (along the great circle)
   const quest = progress.quest;
   const target = quest ? CITIES.find((c) => c.name === quest.to) : undefined;
   compassTarget.style.display = target && view !== null ? "" : "none";
@@ -808,11 +895,11 @@ function updateCompass() {
   }
 }
 
-// Клик върху компаса: северът нагоре на екрана.
+// Clicking the compass: north up on the screen.
 compass.addEventListener("click", () => {
   const headingBearing = bearingOf(focus, focusHeading);
   if (headingBearing === null) return;
-  // viewForward = focusHeading, завъртян на yaw по часовниковата стрелка → азимут = heading + yaw
+  // viewForward = focusHeading rotated by yaw clockwise → bearing = heading + yaw
   yaw = THREE.MathUtils.degToRad(-headingBearing);
   smoothCamera();
 });
@@ -852,7 +939,7 @@ canvas.addEventListener("pointermove", (e) => {
     tilt = THREE.MathUtils.clamp(tilt - dy * 0.006, MIN_TILT, MAX_TILT);
     return;
   }
-  // Ляв бутон: картата "се хваща" — колко радиана по сферата е един пиксел при тази височина.
+  // Left button: the map is "grabbed" — how many radians on the sphere one pixel is at this height.
   if (followBox.checked) setFollow(false);
   const fov = THREE.MathUtils.degToRad(camera.fov);
   const radPerPx = Math.min((2 * altitude * Math.tan(fov / 2)) / viewport.clientHeight, Math.PI / viewport.clientHeight);
@@ -867,7 +954,7 @@ const endDrag = () => {
 canvas.addEventListener("pointerup", endDrag);
 canvas.addEventListener("pointercancel", endDrag);
 
-// Двоен клик — обратно при човечето, точно зад него.
+// Double click — back to the traveller, right behind them.
 canvas.addEventListener("dblclick", () => {
   yaw = 0;
   tilt = DEFAULT_TILT;
@@ -884,7 +971,7 @@ canvas.addEventListener(
   { passive: false },
 );
 
-// ---------- Цикъл ----------
+// ---------- Loop ----------
 
 let lastTime = performance.now();
 const eye = new THREE.Vector3();
@@ -902,9 +989,10 @@ function frame(time: number) {
   fog.reveal(walker.position);
   fog.flush();
   updateCities();
+  updatePlaces();
   updateHud();
 
-  // Маркерът се показва, когато човечето е под ~15 px на екрана.
+  // The marker is shown when the traveller is smaller than ~15 px on screen.
   walkerWorld.copy(walker.position).multiplyScalar(R);
   const distToWalker = camera.position.distanceTo(walkerWorld) / R;
   const fov = THREE.MathUtils.degToRad(camera.fov);
@@ -918,13 +1006,13 @@ function frame(time: number) {
     focus.copy(walker.position);
     focusHeading.copy(walker.heading);
   }
-  // височината плавно следва колелцето (в логаритмичен мащаб)
+  // the height smoothly follows the wheel (on a log scale)
   altitude = Math.exp(THREE.MathUtils.lerp(Math.log(altitude), Math.log(altitudeGoal), 1 - Math.pow(0.002, dt)));
   eyePosition(eye);
   focusWorld.copy(focus).multiplyScalar(R);
   eyeUp(upTarget);
   if (time < smoothUntil) {
-    const t = 1 - Math.pow(0.0005, dt); // плавно догонване при преход
+    const t = 1 - Math.pow(0.0005, dt); // smooth catch-up during a transition
     camera.position.lerp(eye, t);
     lookTarget.lerp(focusWorld, t);
     camera.up.lerp(upTarget, t).normalize();
@@ -936,8 +1024,8 @@ function frame(time: number) {
   camera.lookAt(lookTarget);
   updateCompass();
 
-  // Близката равнина на камерата расте с височината: така дълбочината остава точна и мъглата
-  // (250 м над земята) не "прокапва" отдалеч. Под ~200 км остава малка заради човечето (10–25 км).
+  // The camera near plane grows with altitude: this keeps depth precise so the fog
+  // (250 m above ground) doesn't "leak" from afar. Below ~200 km it stays small because of the traveller (4–10 km).
   const altitudeKm = (camera.position.length() / R - 1) * EARTH_RADIUS_KM;
   const near = altitudeKm > 200 ? 0.3 * (altitudeKm / EARTH_RADIUS_KM) * R : 0.02;
   if (Math.abs(camera.near - near) > near * 0.05) {
@@ -959,16 +1047,23 @@ function resize() {
 
 new ResizeObserver(resize).observe(viewport);
 
-// ---------- Панел за тестване ----------
+// ---------- Debug panel ----------
 
 const debugPanel = $("debug-panel");
 const debugSpeed = $("debug-speed") as HTMLInputElement;
 const debugSpeedLabel = $("debug-speed-label");
 const debugNoFog = $("debug-nofog") as HTMLInputElement;
 const debugNoclip = $("debug-noclip") as HTMLInputElement;
+const debugRevealAll = $("debug-revealall") as HTMLInputElement;
+debugRevealAll.addEventListener("change", () => {
+  debug.revealAll = debugRevealAll.checked;
+  applyFog();
+  saveDebug();
+});
 
 function renderDebug() {
   debugNoFog.checked = debug.noFog;
+  debugRevealAll.checked = debug.revealAll;
   debugNoclip.checked = debug.noclip;
   debugSpeed.value = String(debug.speed);
   debugSpeedLabel.textContent = `×${debug.speed}`;
@@ -996,7 +1091,7 @@ debugAction("debug-eras", () => {
 });
 debugNoFog.addEventListener("change", () => {
   debug.noFog = debugNoFog.checked;
-  fog.enabled = !debug.noFog;
+  applyFog();
   saveDebug();
 });
 debugNoclip.addEventListener("change", () => {

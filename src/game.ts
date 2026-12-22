@@ -1,33 +1,35 @@
-// Прогрес в играта: XP, животни, знание (отключва епохите), задачи за доставка и транспорт.
-// Пази се в localStorage, за да не се губи при презареждане.
+// Game progress: XP, animals, knowledge (unlocks eras), delivery quests and transport.
+// Saved in localStorage so it survives a reload.
 
 import { CITIES, ERAS, type City } from "./cities";
 import type { TerrainKind } from "./terrain";
 import type { VisitedRoads } from "./roads";
+import type { HiddenPlace } from "./hidden";
 
-// ---------- Транспорт ----------
+// ---------- Transport ----------
 
 export type LandKind = "foot" | "camel" | "horse" | "train" | "car" | "plane";
-/** По вода се пътува само с кораб — качваш се и слизаш на пристанище. */
+/** Travelling on water is only possible by ship — you board and leave at a port. */
 export type SeaKind = "boat" | "galley" | "caravel" | "steamship";
 export type TransportKind = LandKind | SeaKind;
-/** Животните се печелят в играта; машините идват с епохата. */
+/** Animals are earned in the game; machines come with the era. */
 export type AnimalKind = "foot" | "camel" | "horse";
 
 export const TRANSPORT: Record<TransportKind, { name: string; icon: string; baseKmS: number }> = {
-  foot: { name: "Пеш", icon: "🚶", baseKmS: 40 },
-  camel: { name: "Камила", icon: "🐪", baseKmS: 90 },
-  horse: { name: "Конче", icon: "🐎", baseKmS: 180 },
-  train: { name: "Влак", icon: "🚂", baseKmS: 300 },
-  car: { name: "Автомобил", icon: "🚗", baseKmS: 360 },
-  plane: { name: "Самолет", icon: "✈️", baseKmS: 700 },
-  boat: { name: "Лодка", icon: "🛶", baseKmS: 60 },
-  galley: { name: "Галера", icon: "🚣", baseKmS: 90 },
-  caravel: { name: "Каравела", icon: "⛵", baseKmS: 170 },
-  steamship: { name: "Параход", icon: "🚢", baseKmS: 280 },
+  // slower — for a sense of scale and distance
+  foot: { name: "Пеш", icon: "🚶", baseKmS: 16 },
+  camel: { name: "Камила", icon: "🐪", baseKmS: 36 },
+  horse: { name: "Конче", icon: "🐎", baseKmS: 72 },
+  train: { name: "Влак", icon: "🚂", baseKmS: 120 },
+  car: { name: "Автомобил", icon: "🚗", baseKmS: 145 },
+  plane: { name: "Самолет", icon: "✈️", baseKmS: 280 },
+  boat: { name: "Лодка", icon: "🛶", baseKmS: 25 },
+  galley: { name: "Галера", icon: "🚣", baseKmS: 36 },
+  caravel: { name: "Каравела", icon: "⛵", baseKmS: 68 },
+  steamship: { name: "Параход", icon: "🚢", baseKmS: 110 },
 };
 
-/** От коя епоха (индекс в ERAS) е достъпно превозното средство. */
+/** From which era (index into ERAS) the vehicle is available. */
 const LAND_FROM_ERA: [LandKind, number][] = [
   ["plane", 11], // 1950–2000
   ["car", 10], // 1900–1950
@@ -36,10 +38,10 @@ const LAND_FROM_ERA: [LandKind, number][] = [
 const SEA_FROM_ERA: [SeaKind, number][] = [
   ["steamship", 9], // 1800–1900
   ["caravel", 8], // 1500–1800
-  ["galley", 3], // 1000–500 г. пр.н.е. — финикийските кораби
-]; // преди това — платноходна лодка
+  ["galley", 3], // 1000–500 BC — the Phoenician ships
+]; // before that — a sailing boat
 
-/** Как теренът влияе на скоростта (множител) за всяко средство по суша. */
+/** How the terrain affects speed (multiplier) for each land vehicle. */
 const TERRAIN_SPEED: Record<LandKind, Partial<Record<TerrainKind, number>>> = {
   foot: { mountain: 0.6, desert: 0.8, forest: 0.8, ice: 0.6 },
   camel: { desert: 1.4, mountain: 0.6, forest: 0.7, ice: 0.5, tundra: 0.8 },
@@ -58,29 +60,29 @@ export const TERRAIN_NAMES: Record<TerrainKind, string> = {
   grass: "Равнина",
 };
 
-// ---------- Правила ----------
+// ---------- Rules ----------
 
-export const XP_PER_CITY = 1; // нов град (в дадена епоха)
-export const XP_PER_ERA = 2; // първи град в нова епоха
-export const XP_PER_ANSWER = 1; // верен отговор на въпрос
-export const SPEED_PER_XP = 0.03; // всяка точка XP: +3% скорост…
-export const MAX_XP_BONUS = 3; // …до ×3
+export const XP_PER_CITY = 1; // new city (in a given era)
+export const XP_PER_ERA = 2; // first city in a new era
+export const XP_PER_ANSWER = 1; // correct answer to a question
+export const SPEED_PER_XP = 0.03; // each XP point: +3% speed…
+export const MAX_XP_BONUS = 3; // …up to ×3
 export const CAMEL_XP = 10;
 export const HORSE_MESOPOTAMIA_CITIES = 5;
-/** Епохите „около 1000 г. пр.н.е.“: 1600–1000 и 1000–500 г. пр.н.е. (индекси в ERAS). */
+/** The eras "around 1000 BC": 1600–1000 and 1000–500 BC (indices into ERAS). */
 export const HORSE_ERAS = [2, 3];
-/** Колко верни отговора в най-новата отключена епоха отключват следващата. */
+/** How many correct answers in the latest unlocked era unlock the next one. */
 export const KNOWLEDGE_TO_UNLOCK = 4;
 
-// ---------- Жълтици, запаси, търговци ----------
+// ---------- Gold, supplies, merchants ----------
 
 export const GOLD_PER_QUEST = 10;
 export const START_GOLD = 100;
 export const START_SUPPLIES = 5;
-/** Изразходване: храна — по суша; вода — само в пустинята (км на единица). */
+/** Consumption: food — on land; water — only in the desert (km per unit). */
 export const FOOD_KM = 300;
 export const WATER_KM = 150;
-/** Без храна/вода си по-бавен. */
+/** Without food/water you are slower. */
 export const HUNGRY_FACTOR = 0.5;
 export const THIRSTY_FACTOR = 0.4;
 
@@ -91,28 +93,39 @@ export const SHOP: Record<ShopItem, { name: string; icon: string; price: number;
   gear: { name: "Планинска екипировка", icon: "🧗", price: 25, note: "за постоянно — минаваш през планините" },
 };
 
-/** Търговци има в по-големите градове: тези от списъка и градовете от поне 3 епохи. */
+/** Merchants are in the larger cities: the ones in the list and cities present in at least 3 eras. */
 const MERCHANT_CITIES = new Set([
-  "Урук", "Ур", "Мемфис", "Мохенджо-Даро", "Суза", // ранна бронзова
-  "Вавилон", "Библос", "Кносос", "Троя", "Мари", // средна бронзова
-  "Хатуса", "Микена", "Угарит", "Тир", "Ниневия", "Анянг", // късна бронзова
+  "Урук", "Ур", "Мемфис", "Мохенджо-Даро", "Суза", // early bronze
+  "Вавилон", "Библос", "Кносос", "Троя", "Мари", // middle bronze
+  "Хатуса", "Микена", "Угарит", "Тир", "Ниневия", "Анянг", // late bronze
 ]);
 export const hasMerchant = (city: City) => MERCHANT_CITIES.has(city.name) || city.eras.length >= 3;
 
-/** Животни и пеш харчат запаси; корабите и машините — не. */
+/**
+ * Hidden places: XP when you spot them (less for wells);
+ * on entering: an oasis refills water and a tribe gives food (up to REFILL_TO, every time),
+ * a settlement gives gold and a well a little water (once).
+ */
+export const XP_PER_DISCOVERY = 3;
+export const XP_PER_WELL = 1;
+export const REFILL_TO = 8;
+export const SETTLEMENT_GOLD = 5;
+export const WELL_WATER = 3;
+
+/** Animals and walking consume supplies; ships and machines don't. */
 export const usesSupplies = (kind: TransportKind) => kind === "foot" || kind === "camel" || kind === "horse";
 
-/** Месопотамия: долините на Тигър и Ефрат (приблизително правоъгълник по ширина/дължина). */
+/** Mesopotamia: the Tigris and Euphrates valleys (roughly a latitude/longitude rectangle). */
 export function isMesopotamia(city: City) {
   return city.lat >= 29 && city.lat <= 37.5 && city.lon >= 38.5 && city.lon <= 48.5;
 }
 
-export type GameEvent = { text: string; kind: "xp" | "era" | "mount" | "quest" | "knowledge" };
+export type GameEvent = { text: string; kind: "xp" | "era" | "mount" | "quest" | "knowledge" | "sense" };
 
 export type Quest = {
   item: string;
-  from: string; // име на град
-  to: string; // име на град
+  from: string; // city name
+  to: string; // city name
   era: number;
   distanceKm: number;
   reward: number;
@@ -134,6 +147,8 @@ type Saved = {
   water?: number;
   food?: number;
   gear?: boolean;
+  discovered?: string[];
+  claimed?: string[];
 };
 
 const STORAGE_KEY = "history-cities:progress";
@@ -141,23 +156,25 @@ const key = (city: City, era: number) => `${city.name}@${era}`;
 
 export class Progress {
   xp = 0;
-  /** Спечеленото животно (пеш / камила / конче). */
+  /** The earned animal (on foot / camel / horse). */
   mount: AnimalKind = "foot";
-  /** Най-новата отключена епоха (индекс в ERAS). */
+  /** The latest unlocked era (index into ERAS). */
   unlockedEra = 0;
   quest: Quest | null = null;
   gold = START_GOLD;
-  /** Запаси (дробни — харчат се постепенно; показват се закръглени нагоре). */
+  /** Supplies (fractional — consumed gradually; shown rounded up). */
   water = START_SUPPLIES;
   food = START_SUPPLIES;
-  /** Планинска екипировка. */
+  /** Mountain gear. */
   gear = false;
-  private visits = new Set<string>(); // "град@епоха"
+  private visits = new Set<string>(); // "city@era"
+  private discovered = new Set<string>(); // ids of spotted hidden places
+  private claimed = new Set<string>(); // one-time rewards (settlements, wells) that have been collected
   private eras = new Set<number>();
   private mesopotamia = new Set<string>();
   private horseEra = false;
   private knowledge: Record<number, number> = {};
-  private answers: Record<string, boolean> = {}; // "град@епоха" → верен ли е отговорът
+  private answers: Record<string, boolean> = {}; // "city@era" → whether the answer was correct
 
   constructor() {
     this.load();
@@ -171,21 +188,21 @@ export class Progress {
     return this.visits.has(key(city, era));
   }
 
-  // ---------- Транспорт ----------
+  // ---------- Transport ----------
 
-  /** Средство по суша в дадена епоха: машините идват с епохата, иначе — спечеленото животно. */
+  /** Land vehicle in a given era: machines come with the era, otherwise the earned animal. */
   landKind(era: number): LandKind {
     for (const [kind, from] of LAND_FROM_ERA) if (era >= from) return kind;
     return this.mount;
   }
 
-  /** Кораб в дадена епоха (най-рано — платноходна лодка). */
+  /** Ship in a given era (the earliest is a sailing boat). */
   seaKind(era: number): SeaKind {
     for (const [kind, from] of SEA_FROM_ERA) if (era >= from) return kind;
     return "boat";
   }
 
-  /** С какво се движи в момента: самолетът лети и над водата. */
+  /** What you are travelling with now: the plane also flies over water. */
   transport(era: number, inWater: boolean): TransportKind {
     const land = this.landKind(era);
     if (land === "plane" || !inWater) return land;
@@ -196,27 +213,27 @@ export class Progress {
     return Math.min(MAX_XP_BONUS, 1 + SPEED_PER_XP * this.xp);
   }
 
-  /** Множител на терена (само по суша). */
+  /** Terrain multiplier (land only). */
   terrainFactor(kind: TransportKind, terrain: TerrainKind) {
     return (TERRAIN_SPEED as Record<string, Partial<Record<TerrainKind, number>>>)[kind]?.[terrain] ?? 1;
   }
 
   /**
-   * Скорост в км/с: базовата на средството × XP × терен.
-   * По път теренът не пречи — важи множителят на пътя (по пътя е най-бързо).
+   * Speed in km/s: the vehicle's base speed × XP × terrain.
+   * On a road the terrain doesn't hinder you — the road multiplier applies (roads are the fastest).
    */
   speedKmS(kind: TransportKind, terrain: TerrainKind | null, roadFactor = 0) {
     const ground = terrain ? this.terrainFactor(kind, terrain) : 1;
     return TRANSPORT[kind].baseKmS * this.xpFactor * Math.max(ground, roadFactor);
   }
 
-  // ---------- Изминати пътища ----------
+  // ---------- Travelled roads ----------
 
-  /** Отсечките от пътищата, по които е минато (споделя се с RoadLayer). */
+  /** Road segments that have been travelled (shared with RoadLayer). */
   readonly roads: VisitedRoads = new Map();
   private saveTimer: ReturnType<typeof setTimeout> | null = null;
 
-  /** Запазва малко по-късно (отсечките се сменят често при бързо движение). */
+  /** Saves a bit later (segments change often when moving fast). */
   saveSoon() {
     if (this.saveTimer) return;
     this.saveTimer = setTimeout(() => {
@@ -225,12 +242,12 @@ export class Progress {
     }, 1500);
   }
 
-  // ---------- Посещения ----------
+  // ---------- Visits ----------
 
-  /** Посещение на град в дадена епоха. Връща събитията за показване. */
+  /** Visiting a city in a given era. Returns the events to show. */
   visit(city: City, era: number): GameEvent[] {
     const events: GameEvent[] = [];
-    // доставка на задача
+    // quest delivery
     if (this.quest && this.quest.to === city.name && this.quest.era === era) {
       this.xp += this.quest.reward;
       this.gold += GOLD_PER_QUEST;
@@ -264,9 +281,9 @@ export class Progress {
     return [{ kind: "mount", text: `${t.icon} Вече яздиш ${t.name.toLowerCase()}! Скоростта расте.` }];
   }
 
-  // ---------- Знание (въпроси) ----------
+  // ---------- Knowledge (questions) ----------
 
-  /** undefined = още не е отговорено; true/false = верен/грешен отговор. */
+  /** undefined = not answered yet; true/false = correct/wrong answer. */
   answerOf(city: City, era: number) {
     return this.answers[key(city, era)];
   }
@@ -275,7 +292,7 @@ export class Progress {
     return this.knowledge[era] ?? 0;
   }
 
-  /** Отговор на въпроса в града. Верният дава знание (и XP); знанието отключва епохите. */
+  /** Answering the city's question. A correct answer gives knowledge (and XP); knowledge unlocks eras. */
   answer(city: City, era: number, correct: boolean): GameEvent[] {
     const k = key(city, era);
     if (k in this.answers) return [];
@@ -297,7 +314,7 @@ export class Progress {
     return events;
   }
 
-  // ---------- Задачи ----------
+  // ---------- Quests ----------
 
   acceptQuest(quest: Quest) {
     this.quest = quest;
@@ -309,9 +326,62 @@ export class Progress {
     this.save();
   }
 
-  // ---------- Търговия и запаси ----------
+  // ---------- Hidden places ----------
 
-  /** Купува от търговеца. Връща текст за грешка или null при успех. */
+  isDiscovered(place: HiddenPlace) {
+    return this.discovered.has(place.id);
+  }
+
+  get discoveredCount() {
+    return this.discovered.size;
+  }
+
+  /** Spotting a hidden place (from afar): it appears on the map and gives XP. */
+  spotPlace(place: HiddenPlace): GameEvent[] {
+    if (this.discovered.has(place.id)) return [];
+    this.discovered.add(place.id);
+    const xp = place.kind === "well" ? XP_PER_WELL : XP_PER_DISCOVERY;
+    this.xp += xp;
+    const events: GameEvent[] = [{ kind: "era", text: `👁 Забеляза: ${place.name} · +${xp} XP` }];
+    events.push(...this.checkMount());
+    this.save();
+    return events;
+  }
+
+  /** Entering a hidden place: oasis/tribe refill every time, settlement/well give a one-time reward. */
+  enterPlace(place: HiddenPlace): GameEvent[] {
+    const events = this.spotPlace(place); // in case they entered without having spotted it first
+    if (place.kind === "oasis" && this.water < REFILL_TO) {
+      events.push({ kind: "quest", text: `💧 Напълни меховете с вода (+${Math.ceil(REFILL_TO - this.water)})` });
+      this.water = REFILL_TO;
+    }
+    if (place.kind === "tribe" && this.food < REFILL_TO) {
+      events.push({ kind: "quest", text: `🍞 Племето те нагости (+${Math.ceil(REFILL_TO - this.food)} храна)` });
+      this.food = REFILL_TO;
+    }
+    if (!this.claimed.has(place.id)) {
+      if (place.kind === "settlement") {
+        this.claimed.add(place.id);
+        this.gold += SETTLEMENT_GOLD;
+        events.push({ kind: "quest", text: `🪙 Жителите на ${place.name} те даряват (+${SETTLEMENT_GOLD} 🪙)` });
+      } else if (place.kind === "well") {
+        this.claimed.add(place.id);
+        this.water += WELL_WATER;
+        events.push({ kind: "quest", text: `💧 Вода от кладенеца (+${WELL_WATER})` });
+      }
+    }
+    this.save();
+    return events;
+  }
+
+  /** Whether the one-time reward (settlement, well) has been collected. */
+  isClaimed(place: HiddenPlace) {
+    return this.claimed.has(place.id);
+  }
+
+  // ---------- Trade and supplies ----------
+
+  /** Buys from the merchant. Returns an error text, or null on success. */
   buy(item: ShopItem): string | null {
     const { price } = SHOP[item];
     if (item === "gear" && this.gear) return "Вече имаш планинска екипировка.";
@@ -324,7 +394,7 @@ export class Progress {
     return null;
   }
 
-  /** Изминати км по суша (с животно или пеш): харчи храна, а в пустинята — и вода. */
+  /** Km travelled on land (on foot or by animal): consumes food, and in the desert water too. */
   consume(km: number, inDesert: boolean) {
     const hadFood = this.food > 0;
     const hadWater = this.water > 0;
@@ -337,14 +407,14 @@ export class Progress {
     return events;
   }
 
-  /** Множител на скоростта от глад и жажда. */
+  /** Speed multiplier from hunger and thirst. */
   supplyFactor(inDesert: boolean) {
     return (this.food > 0 ? 1 : HUNGRY_FACTOR) * (inDesert && this.water <= 0 ? THIRSTY_FACTOR : 1);
   }
 
-  // ---------- Табло ----------
+  // ---------- HUD ----------
 
-  /** Какво следва при животните. */
+  /** What comes next for the animals. */
   get nextGoal() {
     if (this.mount === "foot") return `Следва 🐪 камила при ${CAMEL_XP} XP (${this.xp}/${CAMEL_XP})`;
     if (this.mount === "camel") {
@@ -354,7 +424,7 @@ export class Progress {
     return "Имаш конче. Влак, автомобил и самолет идват с новите епохи.";
   }
 
-  /** Част (0..1) от пътя до следващото животно — за лентата. */
+  /** Fraction (0..1) of the way to the next animal — for the progress bar. */
   get goalProgress() {
     if (this.mount === "foot") return Math.min(1, this.xp / CAMEL_XP);
     if (this.mount === "camel") {
@@ -379,6 +449,8 @@ export class Progress {
     this.water = START_SUPPLIES;
     this.food = START_SUPPLIES;
     this.gear = false;
+    this.discovered.clear();
+    this.claimed.clear();
     this.save();
   }
 
@@ -399,11 +471,13 @@ export class Progress {
       water: this.water,
       food: this.food,
       gear: this.gear,
+      discovered: [...this.discovered],
+      claimed: [...this.claimed],
     };
     try {
       localStorage.setItem(STORAGE_KEY, JSON.stringify(data));
     } catch {
-      // напр. в частен режим — играта продължава без запазване
+      // e.g. in private mode — the game continues without saving
     }
   }
 
@@ -427,8 +501,10 @@ export class Progress {
       this.water = data.water ?? START_SUPPLIES;
       this.food = data.food ?? START_SUPPLIES;
       this.gear = !!data.gear;
+      this.discovered = new Set(data.discovered ?? []);
+      this.claimed = new Set(data.claimed ?? []);
     } catch {
-      // повредени данни — започваме отначало
+      // corrupted data — start from scratch
     }
   }
 }

@@ -1,4 +1,4 @@
-// Задачи за доставка и въпроси за знание — генерират се от данните за градовете.
+// Delivery quests and knowledge questions — generated from the city data.
 
 import * as THREE from "three";
 import { CITIES, type City } from "./cities";
@@ -7,7 +7,7 @@ import type { Quest } from "./game";
 
 const EARTH_RADIUS_KM = 6371;
 
-/** Псевдослучайни числа от низ — един и същ град/епоха дава един и същ въпрос. */
+/** Pseudo-random numbers from a string — the same city/era gives the same question. */
 function seeded(text: string) {
   let h = 2166136261;
   for (let i = 0; i < text.length; i++) h = Math.imul(h ^ text.charCodeAt(i), 16777619);
@@ -34,9 +34,9 @@ export function distanceKm(a: City, b: City) {
 
 const citiesIn = (era: number) => CITIES.filter((c) => c.eras.includes(era));
 
-// ---------- Задачи ----------
+// ---------- Quests ----------
 
-/** Стоки по епохи (индекси в ERAS). */
+/** Goods by era (indices into ERAS). */
 const GOODS: [number, string[]][] = [
   [2, ["клинописни плочки", "бронзови сечива", "ечемик", "калай", "лапис лазули", "кедрово дърво", "тамян", "медни слитъци"]],
   [5, ["зехтин", "вино", "папирус", "пурпурна боя", "сребърни монети", "коприна", "тамян", "мраморна статуя"]],
@@ -46,8 +46,8 @@ const GOODS: [number, string[]][] = [
 ];
 
 /**
- * Задача от град `from`: стока до друг град от същата епоха.
- * Целта е на разумно разстояние — според скоростта (~1 минута път), поне 150 км.
+ * A quest from city `from`: goods to another city of the same era.
+ * The target is at a reasonable distance — based on speed (~1 minute of travel), at least 150 km.
  */
 export function makeQuest(from: City, era: number, speedKmS: number): Quest | null {
   const others = citiesIn(era).filter((c) => c !== from);
@@ -63,13 +63,13 @@ export function makeQuest(from: City, era: number, speedKmS: number): Quest | nu
   return { item, from: from.name, to: pick.c.name, era, distanceKm: Math.round(pick.d), reward };
 }
 
-// ---------- Въпроси ----------
+// ---------- Questions ----------
 
 export type Quiz = { question: string; quote?: string; options: string[]; correct: number };
 
 /**
- * Въпрос за град в дадена епоха, с 4 отговора (грешните — от други градове на същата епоха).
- * Отговорът е в описанието на града — въпросът проверява дали си го прочел.
+ * A question about a city in a given era, with 4 answers (the wrong ones from other cities of the same era).
+ * The answer is in the city's description — the question checks whether you read it.
  */
 export function makeQuiz(city: City, era: number): Quiz {
   const rnd = seeded(`${city.name}@${era}`);
@@ -77,7 +77,7 @@ export function makeQuiz(city: City, era: number): Quiz {
   if (pool.length < 3) pool = CITIES.filter((c) => c !== city);
   const others = shuffle(pool, rnd).slice(0, 3);
 
-  // Вид въпрос: по значимостта (ако не издава името), по местоположението или по периода.
+  // Question type: about significance (if it doesn't give away the name), location or period.
   const kinds: ("significance" | "place" | "period")[] = ["place", "period"];
   if (!city.significance.includes(city.name.slice(0, 5))) kinds.push("significance");
   const kind = kinds[Math.floor(rnd() * kinds.length)];

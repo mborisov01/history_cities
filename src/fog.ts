@@ -1,8 +1,8 @@
-// Мъгла на войната: неизследваната карта е скрита; около пътешественика се разкрива кръг, който остава.
+// Fog of war: unexplored map is hidden; a circle around the traveller is revealed and stays revealed.
 //
-// Разкритото е маска 1024×512 (equirectangular, ~39 км на пиксел по екватора). Тя е текстура за полупрозрачна
-// облачна сфера малко над повърхността — над пътищата и квадратчетата на градовете. Пази се в localStorage
-// като битова маска (~64 KB).
+// The revealed area is a 1024×512 mask (equirectangular, ~39 km per pixel at the equator). It is the texture of a
+// semi-transparent cloud sphere slightly above the surface — above the roads and city squares. Saved in localStorage
+// as a bitmask (~64 KB).
 
 import * as THREE from "three";
 
@@ -28,7 +28,7 @@ const fragmentShader = /* glsl */ `
   varying vec2 vUv;
   varying vec3 vPos;
 
-  // евтин 3D value noise за облачния вид и неравния край
+  // cheap 3D value noise for the cloudy look and the ragged edge
   float hash(vec3 p) { return fract(sin(dot(p, vec3(127.1, 311.7, 74.7))) * 43758.5453); }
   float noise(vec3 p) {
     vec3 i = floor(p);
@@ -44,7 +44,7 @@ const fragmentShader = /* glsl */ `
   }
 
   void main() {
-    // ред 0 на маската е северът, а v = 1 на сферата е северът → обръщаме v
+    // row 0 of the mask is north, and v = 1 on the sphere is north → flip v
     vec2 uv = vec2(vUv.x, 1.0 - vUv.y);
     vec2 dx = dFdx(uv);
     vec2 dy = dFdy(uv);
@@ -53,7 +53,7 @@ const fragmentShader = /* glsl */ `
     vec3 p = normalize(vPos);
     float c = clouds(p);
     float revealed = textureGrad(revealTex, uv, dx, dy).r;
-    float clear = smoothstep(0.35, 0.65, revealed + (c - 0.5) * 0.5); // неравен, облачен край
+    float clear = smoothstep(0.35, 0.65, revealed + (c - 0.5) * 0.5); // ragged, cloudy edge
     vec3 color = mix(vec3(0.10, 0.11, 0.14), vec3(0.30, 0.32, 0.38), c);
     gl_FragColor = vec4(color, 1.0 - clear);
   }
@@ -82,15 +82,15 @@ export class FogOfWar {
       uniforms: { revealTex: { value: this.texture } },
       transparent: true,
       depthWrite: false,
-      // пътищата и квадратчетата са изместени към камерата (polygonOffset −2/−4) — мъглата е още по-напред
+      // roads and city squares are pushed towards the camera (polygonOffset −2/−4) — the fog is pushed even further
       polygonOffset: true,
       polygonOffsetFactor: -12,
       polygonOffsetUnits: -12,
     });
-    // Същата тесселация като Земята, на ~250 м над нея — над пътищата и квадратчетата.
+    // Same tessellation as the Earth, ~250 m above it — above the roads and city squares.
     this.mesh = new THREE.Mesh(new THREE.SphereGeometry(1 + 0.25 / EARTH_RADIUS_KM, 512, 256), material);
-    this.mesh.rotation.y = -Math.PI / 2; // като Земята: дължина 0° към +Z
-    this.mesh.renderOrder = 10; // след всичко прозрачно (квадратчетата на градовете)
+    this.mesh.rotation.y = -Math.PI / 2; // like the Earth: longitude 0° towards +Z
+    this.mesh.renderOrder = 10; // after everything transparent (the city squares)
   }
 
   set enabled(on: boolean) {
@@ -101,7 +101,7 @@ export class FogOfWar {
     return this.mesh.visible;
   }
 
-  /** Разкрива кръг около точка от единичната сфера (само ако се е преместила с поне 5 км). */
+  /** Reveals a circle around a point on the unit sphere (only if it moved at least 5 km). */
   reveal(p: THREE.Vector3, radiusKm = REVEAL_RADIUS_KM) {
     if (this.lastReveal.lengthSq() > 0 && this.lastReveal.angleTo(p) * EARTH_RADIUS_KM < 5) return;
     this.lastReveal.copy(p);
@@ -119,7 +119,7 @@ export class FogOfWar {
       for (let dx = -xr; dx <= xr; dx++) {
         const x = (xc + dx + W) % W;
         const plon = -180 + ((x + 0.5) / W) * 360;
-        // разстояние в км (сферичен закон на косинусите — достатъчно точно тук)
+        // distance in km (spherical law of cosines — accurate enough here)
         const a = THREE.MathUtils.degToRad;
         const d = Math.acos(
           THREE.MathUtils.clamp(Math.sin(a(lat)) * Math.sin(a(plat)) + Math.cos(a(lat)) * Math.cos(a(plat)) * Math.cos(a(plon - lon)), -1, 1),
@@ -132,7 +132,7 @@ export class FogOfWar {
     }
   }
 
-  /** Качва промените на видеокартата и ги запазва (най-много веднъж на ~1 с). */
+  /** Uploads the changes to the GPU and saves them (at most once per ~1 s). */
   flush() {
     if (!this.dirty) return;
     this.dirty = false;
@@ -159,7 +159,7 @@ export class FogOfWar {
   }
 
   private save() {
-    // битова маска → base64
+    // bitmask → base64
     const bits = new Uint8Array((W * H) / 8);
     for (let i = 0; i < W * H; i++) if (this.mask[i]) bits[i >> 3] |= 1 << (i & 7);
     let s = "";
@@ -167,7 +167,7 @@ export class FogOfWar {
     try {
       localStorage.setItem(STORAGE_KEY, btoa(s));
     } catch {
-      // няма място — разкритото ще се загуби при презареждане
+      // no space — the revealed area will be lost on reload
     }
   }
 
@@ -179,7 +179,7 @@ export class FogOfWar {
       if (s.length !== (W * H) / 8) return;
       for (let i = 0; i < W * H; i++) if (s.charCodeAt(i >> 3) & (1 << (i & 7))) this.mask[i] = 255;
     } catch {
-      // повредени данни — започваме с мъгла навсякъде
+      // corrupted data — start with fog everywhere
     }
   }
 }

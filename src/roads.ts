@@ -1,9 +1,9 @@
-// Пътна мрежа, която се развива с епохите.
+// Road network that evolves with the eras.
 //
-// Мрежата се строи автоматично от градовете на всяка епоха: минимално покриващо дърво (за да са свързани
-// градовете на един континент) плюс връзки до най-близките съседи. Всеки път се търси с A* по суша
-// (pathfind.ts) — заобикаля планините и водата и криволичи по долините.
-// Всеки път е разделен на отсечки от ~10 км; изминатите стават зелени (както посетените градове).
+// The network is built automatically from the cities of each era: a minimum spanning tree (so that the cities
+// of a continent are connected) plus links to the nearest neighbours. Each road is found with A* over land
+// (pathfind.ts) — it avoids mountains and water and winds through valleys.
+// Each road is split into ~10 km segments; travelled ones turn green (like visited cities).
 
 import * as THREE from "three";
 import type { City } from "./cities";
@@ -11,15 +11,15 @@ import { latLonToVec } from "./cityLayer";
 import { findPath, type CostGrid, type PathResult } from "./pathfind";
 
 const EARTH_RADIUS_KM = 6371;
-const CHUNK_KM = 10; // дължина на отсечка (за оцветяване на изминатото)
-const SNAP_MARGIN_KM = 8; // извън ръба на пътя — колко още се брои, че си на него
-const MAX_KM = 2500; // най-далечен съсед, към когото се търси път
-const CANDIDATES = 5; // към колко най-близки съседа търсим път
-const NEIGHBOR_MAX_KM = 900; // допълнителни пътища (извън дървото) — само до близки съседи
+const CHUNK_KM = 10; // segment length (for colouring what has been travelled)
+const SNAP_MARGIN_KM = 8; // beyond the road edge — how much further still counts as being on it
+const MAX_KM = 2500; // farthest neighbour we search a road to
+const CANDIDATES = 5; // to how many nearest neighbours we search a road
+const NEIGHBOR_MAX_KM = 900; // extra roads (outside the tree) — only to close neighbours
 const NEIGHBORS = 2;
-const MAX_DETOUR = 3; // допълнителен път само ако не е над 3 пъти по-дълъг от правата линия
+const MAX_DETOUR = 3; // extra road only if it is at most 3 times longer than the straight line
 
-/** Как изглеждат пътищата и колко ускоряват според епохата (индекс в ERAS). */
+/** How roads look and how much they speed you up depending on the era (index into ERAS). */
 export const ROAD_STYLES = [
   { upToEra: 2, name: "Керванна пътека", factor: 1.4, color: "#a37b4c", widthKm: 8 },
   { upToEra: 7, name: "Павиран път", factor: 1.7, color: "#8f8a82", widthKm: 10 },
@@ -31,16 +31,16 @@ export const roadStyle = (era: number) => ROAD_STYLES.find((s) => era <= s.upToE
 const VISITED_COLOR = new THREE.Color("#4fb83f");
 
 export type Road = {
-  key: string; // "ГрадА~ГрадБ" (по азбучен ред) — общ за всички епохи, в които има такъв път
+  key: string; // "CityA~CityB" (alphabetical) — shared by all eras that have this road
   a: City;
   b: City;
   km: number;
-  points: THREE.Vector3[]; // по маршрута, през ~10 км, на единичната сфера (chunks + 1)
+  points: THREE.Vector3[]; // along the route, every ~10 km, on the unit sphere (chunks + 1)
   center: THREE.Vector3;
-  radius: number; // ъгъл от center до най-далечната точка (за бързо отхвърляне)
+  radius: number; // angle from center to the farthest point (for quick rejection)
 };
 
-/** Пренарежда начупена линия в точки през равни разстояния (~CHUNK_KM). */
+/** Resamples a polyline into points at equal distances (~CHUNK_KM). */
 function resample(points: THREE.Vector3[]) {
   const lengths = [0];
   for (let i = 1; i < points.length; i++) lengths.push(lengths[i - 1] + points[i - 1].angleTo(points[i]));
@@ -58,7 +58,7 @@ function resample(points: THREE.Vector3[]) {
   return { points: out, km: total * EARTH_RADIUS_KM };
 }
 
-// Пътят между два града не зависи от епохата — пазим го (търсенето е скъпо).
+// The road between two cities doesn't depend on the era — cache it (the search is expensive).
 const pathCache = new Map<string, PathResult | null>();
 function pathBetween(grid: CostGrid, a: City, b: City) {
   const key = `${a.name}~${b.name}`;
@@ -66,13 +66,13 @@ function pathBetween(grid: CostGrid, a: City, b: City) {
   return pathCache.get(key)!;
 }
 
-/** Пътната мрежа на една епоха. */
+/** The road network of one era. */
 export function buildRoadNetwork(cities: City[], grid: CostGrid): Road[] {
-  const sorted = [...cities].sort((x, y) => (x.name < y.name ? -1 : 1)); // a < b по азбучен ред
+  const sorted = [...cities].sort((x, y) => (x.name < y.name ? -1 : 1)); // a < b alphabetically
   const pos = sorted.map((c) => latLonToVec(c.lat, c.lon));
   const km = (i: number, j: number) => pos[i].angleTo(pos[j]) * EARTH_RADIUS_KM;
 
-  // кандидати: най-близките съседи на всеки град
+  // candidates: each city's nearest neighbours
   const pairs = new Map<string, { i: number; j: number; km: number; path: PathResult | null }>();
   for (let i = 0; i < sorted.length; i++) {
     const near = sorted
@@ -88,7 +88,7 @@ export function buildRoadNetwork(cities: City[], grid: CostGrid): Road[] {
   }
   const usable = [...pairs.values()].filter((p) => p.path);
 
-  // Минимално покриващо дърво (Крускал) по цената на пътя — свързва градовете на всеки континент.
+  // Minimum spanning tree (Kruskal) by road cost — connects the cities of each continent.
   const parent = sorted.map((_, i) => i);
   const find = (x: number): number => (parent[x] === x ? x : (parent[x] = find(parent[x])));
   const chosen = new Set<string>();
@@ -97,7 +97,7 @@ export function buildRoadNetwork(cities: City[], grid: CostGrid): Road[] {
     parent[find(p.i)] = find(p.j);
     chosen.add(`${p.i},${p.j}`);
   }
-  // Допълнителни пътища до най-близките съседи — мрежата не е само дърво.
+  // Extra roads to the nearest neighbours — the network is not just a tree.
   for (let i = 0; i < sorted.length; i++) {
     usable
       .filter((p) => (p.i === i || p.j === i) && p.km <= NEIGHBOR_MAX_KM && p.path!.cost <= p.km * MAX_DETOUR)
@@ -115,22 +115,22 @@ export function buildRoadNetwork(cities: City[], grid: CostGrid): Road[] {
   });
 }
 
-/** Изминатите отсечки: път → набор от номера на отсечки. */
+/** Travelled segments: road → set of segment numbers. */
 export type VisitedRoads = Map<string, Set<number>>;
 
-/** Изобразява пътищата на една епоха и следи по кои отсечки е минато. */
+/** Draws the roads of one era and tracks which segments have been travelled. */
 export class RoadLayer {
   readonly group = new THREE.Group();
   private roads: Road[] = [];
   private mesh: THREE.Mesh | null = null;
   private colors: Float32Array | null = null;
-  private chunkStart = new Map<string, number>(); // път → индекс на първата му отсечка в геометрията
+  private chunkStart = new Map<string, number>(); // road → index of its first segment in the geometry
   private baseColor = new THREE.Color();
   private widthKm = 4;
 
   constructor(private visited: VisitedRoads) {}
 
-  /** Сменя мрежата (при смяна на епохата). */
+  /** Swaps the network (when the era changes). */
   show(roads: Road[], era: number) {
     if (this.mesh) {
       this.group.remove(this.mesh);
@@ -142,7 +142,7 @@ export class RoadLayer {
     this.baseColor.set(style.color);
     this.widthKm = style.widthKm;
     const half = this.widthKm / 2 / EARTH_RADIUS_KM;
-    const lift = 1 + 0.015 / EARTH_RADIUS_KM; // 15 м над повърхността
+    const lift = 1 + 0.015 / EARTH_RADIUS_KM; // 15 m above the surface
 
     const chunkCount = roads.reduce((n, r) => n + r.points.length - 1, 0);
     const positions = new Float32Array(chunkCount * 4 * 3);
@@ -181,7 +181,7 @@ export class RoadLayer {
       new THREE.MeshBasicMaterial({
         vertexColors: true,
         side: THREE.DoubleSide,
-        polygonOffset: true, // над терена, без да "плава"
+        polygonOffset: true, // above the terrain, without "floating"
         polygonOffsetFactor: -2,
         polygonOffsetUnits: -2,
       }),
@@ -195,8 +195,8 @@ export class RoadLayer {
   }
 
   /**
-   * Пътят под точката p (или null). Отсечките, близо до p, се отбелязват като изминати;
-   * връща true в `changed`, ако има нова изминала отсечка (за запазване).
+   * The road under point p (or null). Segments close to p are marked as travelled;
+   * returns true in `changed` if there is a newly travelled segment (so it gets saved).
    */
   roadAt(p: THREE.Vector3): { road: Road; changed: boolean } | null {
     const snap = (this.widthKm / 2 + SNAP_MARGIN_KM) / EARTH_RADIUS_KM;

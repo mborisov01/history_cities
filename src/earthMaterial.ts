@@ -1,9 +1,9 @@
-// Собствено оцветяване на Земята в шейдър — без пикселизиране при приближаване.
+// Our own Earth colouring in a shader — no pixelation when zooming in.
 //
-// Цветът не е готова картинка: за всеки пиксел на екрана шейдърът чете гладки полета
-// (знаково разстояние до брега, височина, дълбочина, лед, гора, пустиня — виж scripts/build-map-data.mjs)
-// и сам решава какво да нарисува. Границите се изчисляват с антиалиасинг спрямо размера на пиксела,
-// а фрактален шум добавя детайл, който се появява постепенно при приближаване.
+// The colour is not a ready-made picture: for every screen pixel the shader reads smooth fields
+// (signed distance to the coast, elevation, depth, ice, forest, desert — see scripts/build-map-data.mjs)
+// and decides what to paint. Boundaries are antialiased relative to the pixel size,
+// and fractal noise adds detail that appears gradually as you zoom in.
 
 import * as THREE from "three";
 
@@ -24,9 +24,9 @@ const vertexShader = /* glsl */ `
 `;
 
 const fragmentShader = /* glsl */ `
-  uniform sampler2D coastTex;   // знаково разстояние до брега, 8192×4096
-  uniform sampler2D terrainTex; // R височина, G дълбочина, B лед
-  uniform sampler2D coverTex;   // R гора, G пустиня
+  uniform sampler2D coastTex;   // signed distance to the coast, 8192×4096
+  uniform sampler2D terrainTex; // R elevation, G depth, B ice
+  uniform sampler2D coverTex;   // R forest, G desert
 
   varying vec2 vUv;
   varying vec3 vPos;
@@ -78,8 +78,8 @@ const fragmentShader = /* glsl */ `
     return 105.0 * dot(m * m, vec4(dot(p0, x0), dot(p1, x1), dot(p2, x2), dot(p3, x3)));
   }
 
-  // Фрактален шум; октавите, по-фини от пиксела (pixelRad), плавно изчезват — без трептене отдалеч,
-  // а при приближаване се "включват" нови детайли.
+  // Fractal noise; octaves finer than a pixel (pixelRad) fade out smoothly — no flicker from afar,
+  // and new details "switch on" as you zoom in.
   float fbm(vec3 p, float baseFreq, float pixelRad) {
     float sum = 0.0;
     float amp = 0.5;
@@ -94,8 +94,8 @@ const fragmentShader = /* glsl */ `
     return sum;
   }
 
-  // Релеф от височина (bump mapping по производните на екрана, Mikkelsen 2010 — като в three.js).
-  // Работи при всяко приближаване, защото височината идва от шума, а не от картинка.
+  // Relief from height (bump mapping from screen-space derivatives, Mikkelsen 2010 — as in three.js).
+  // Works at any zoom level, because the height comes from the noise, not from an image.
   vec3 perturbNormal(vec3 surfPos, vec3 surfNorm, float height) {
     vec3 vSigmaX = dFdx(surfPos);
     vec3 vSigmaY = dFdy(surfPos);
@@ -107,30 +107,30 @@ const fragmentShader = /* glsl */ `
     return normalize(abs(fDet) * surfNorm - grad);
   }
 
-  // Рязка граница с антиалиасинг: ширината на прехода е точно един пиксел на екрана.
+  // Sharp antialiased edge: the transition is exactly one screen pixel wide.
   float edge(float v, float threshold) {
     float w = max(fwidth(v), 1e-5);
     return smoothstep(threshold - w, threshold + w, v);
   }
 
   const float PI = 3.14159265;
-  const float COAST_PX_RAD = 2.0 * PI / 8192.0; // ъгъл на един пиксел от coastTex
+  const float COAST_PX_RAD = 2.0 * PI / 8192.0; // angle of one coastTex pixel
 
-  // Цветове
-  const vec3 GRASS    = vec3(0.56, 0.71, 0.38);  // равнини, степи
-  const vec3 TUNDRA   = vec3(0.74, 0.76, 0.48);  // жълтеникаво зелено
-  const vec3 FOREST   = vec3(0.20, 0.45, 0.19);  // зелено
-  const vec3 DESERT   = vec3(0.88, 0.77, 0.57);  // светло кафяво
-  const vec3 MOUNTAIN = vec3(0.55, 0.42, 0.30);  // кафеникаво
-  const vec3 SNOW     = vec3(0.97, 0.97, 0.98);  // високите части
-  const vec3 ICE      = vec3(0.94, 0.97, 1.00);  // лед
+  // Colours
+  const vec3 GRASS    = vec3(0.56, 0.71, 0.38);  // plains, steppes
+  const vec3 TUNDRA   = vec3(0.74, 0.76, 0.48);  // yellowish green
+  const vec3 FOREST   = vec3(0.20, 0.45, 0.19);  // green
+  const vec3 DESERT   = vec3(0.88, 0.77, 0.57);  // light brown
+  const vec3 MOUNTAIN = vec3(0.55, 0.42, 0.30);  // brownish
+  const vec3 SNOW     = vec3(0.97, 0.97, 0.98);  // high ground
+  const vec3 ICE      = vec3(0.94, 0.97, 1.00);  // ice
   const vec3 SHALLOW  = vec3(0.47, 0.74, 0.93);
   const vec3 MID      = vec3(0.18, 0.47, 0.80);
   const vec3 DEEP     = vec3(0.07, 0.24, 0.55);
   const vec3 ABYSS    = vec3(0.03, 0.11, 0.32);
 
   void main() {
-    // UV производни без скок на шева при дължина ±180° (иначе там се вижда размазана линия)
+    // UV derivatives without the jump at the ±180° seam (otherwise a blurred line shows there)
     vec2 uv = vUv;
     vec2 dx = dFdx(uv);
     vec2 dy = dFdy(uv);
@@ -139,53 +139,53 @@ const fragmentShader = /* glsl */ `
 
     vec3 p = normalize(vPos);
     float lat = degrees(asin(clamp(p.y, -1.0, 1.0)));
-    float pixelRad = max(length(fwidth(p)), 1e-7); // колко радиана по сферата е един пиксел на екрана
+    float pixelRad = max(length(fwidth(p)), 1e-7); // how many radians on the sphere one screen pixel covers
 
-    // Шумове: бряг, граници на зоните, релеф
+    // Noises: coast, zone boundaries, relief
     float nCoast = fbm(p + vec3(11.3, 0.0, 0.0), 90.0, pixelRad);
     float nZone  = fbm(p * 1.13 + vec3(0.0, 7.7, 0.0), 40.0, pixelRad);
     float nRelief = fbm(p * 0.97 + vec3(0.0, 0.0, 3.1), 120.0, pixelRad);
 
-    // ---------- Суша / вода ----------
+    // ---------- Land / water ----------
     float sd = (textureGrad(coastTex, uv, dx, dy).r * 255.0 - 128.0) / 4.0 * COAST_PX_RAD;
-    sd += nCoast * 3.0 * COAST_PX_RAD; // фрактален бряг (±~15 км)
+    sd += nCoast * 3.0 * COAST_PX_RAD; // fractal coastline (±~15 km)
     float landA = edge(sd, 0.0);
 
     vec3 terrain = textureGrad(terrainTex, uv, dx, dy).rgb;
     vec2 cover = textureGrad(coverTex, uv, dx, dy).rg;
 
-    // ---------- Вода: по-тъмно синьо за по-дълбоко ----------
+    // ---------- Water: darker blue where deeper ----------
     float depth = terrain.g * terrain.g * 11000.0;
     depth = max(0.0, depth * (1.0 + 0.25 * nCoast));
     vec3 water = mix(SHALLOW, MID, smoothstep(40.0, 1200.0, depth));
     water = mix(water, DEEP, smoothstep(1200.0, 4200.0, depth));
     water = mix(water, ABYSS, smoothstep(4200.0, 8000.0, depth));
-    water = mix(water, SHALLOW * 1.05, (1.0 - smoothstep(0.0, 4.0 * COAST_PX_RAD, -sd)) * 0.6); // плитко до брега
+    water = mix(water, SHALLOW * 1.05, (1.0 - smoothstep(0.0, 4.0 * COAST_PX_RAD, -sd)) * 0.6); // shallow near the coast
 
-    // ---------- Суша ----------
+    // ---------- Land ----------
     float elev = terrain.r * 255.0 * 25.0;
     float rugged = smoothstep(150.0, 1200.0, elev);
     elev += nRelief * (120.0 + elev * 0.5) * (0.35 + 0.65 * rugged);
 
-    // основа: равнини → тундра на север/юг
+    // base: plains → tundra towards north/south
     vec3 land = mix(GRASS, TUNDRA, edge(abs(lat) + nZone * 7.0, 60.0));
     land = mix(land, FOREST * (0.9 + 0.25 * nRelief), edge(cover.r + nZone * 0.3, 0.5));
     land = mix(land, DESERT * (0.96 + 0.08 * nRelief), edge(cover.g - nZone * 0.3, 0.5));
-    // планини: плавно към кафеникаво (данните за релефа са изгладени — върховете излизат по-ниски)
+    // mountains: blend to brownish (the relief data is smoothed — peaks come out lower)
     land = mix(land, MOUNTAIN * (0.9 + 0.2 * nRelief), smoothstep(500.0, 1700.0, elev) * 0.9);
-    // високите части: бяло над снежната граница (по-ниско към полюсите)
+    // high ground: white above the snow line (lower towards the poles)
     float snowLine = mix(4000.0, 1000.0, smoothstep(15.0, 68.0, abs(lat)));
     land = mix(land, SNOW, edge(elev, snowLine));
-    // лед: ледници, Гренландия, Антарктида
+    // ice: glaciers, Greenland, Antarctica
     land = mix(land, ICE, edge(terrain.b + nZone * 0.25, 0.5));
 
-    // ситни разлики в цвета (поля, горички, скали), които се появяват при приближаване
+    // fine colour variation (fields, groves, rocks) that appears when zooming in
     land *= 0.93 + 0.14 * (0.5 + 0.5 * nZone);
 
     vec3 color = mix(water, land, landA);
 
-    // ---------- Осветление: светлината е от камерата ----------
-    // Височината (в единиците на сцената: радиус 100 = 6371 км), преувеличена ×12, само за сушата
+    // ---------- Lighting: the light comes from the camera ----------
+    // Height (in scene units: radius 100 = 6371 km), exaggerated ×12, land only
     float height = elev * landA * (100.0 / 6371000.0) * 12.0;
     vec3 n = perturbNormal(vViewPos, normalize(vNormalView), height);
     vec3 L = normalize(vec3(1.0, 1.5, 2.0));
@@ -198,8 +198,8 @@ const fragmentShader = /* glsl */ `
 
 function loadDataTexture(loader: THREE.TextureLoader, url: string, anisotropy: number) {
   const t = loader.load(url);
-  t.colorSpace = THREE.NoColorSpace; // данни, не цвят
-  t.wrapS = THREE.RepeatWrapping; // дължината е циклична
+  t.colorSpace = THREE.NoColorSpace; // data, not colour
+  t.wrapS = THREE.RepeatWrapping; // longitude wraps around
   t.wrapT = THREE.ClampToEdgeWrapping;
   t.minFilter = THREE.LinearMipmapLinearFilter;
   t.magFilter = THREE.LinearFilter;
@@ -208,8 +208,8 @@ function loadDataTexture(loader: THREE.TextureLoader, url: string, anisotropy: n
 }
 
 /**
- * Сфера с радиус 1 и собствено оцветяване. Ориентация: дължина 0° към +Z, изток към +X, север към +Y.
- * onReady се вика, когато всички данни (текстури) са заредени.
+ * Sphere of radius 1 with our own colouring. Orientation: longitude 0° towards +Z, east towards +X, north towards +Y.
+ * onReady is called once all data (textures) has loaded.
  */
 export function createEarthMesh(renderer: THREE.WebGLRenderer, onReady?: () => void) {
   const manager = new THREE.LoadingManager(onReady);
@@ -224,9 +224,9 @@ export function createEarthMesh(renderer: THREE.WebGLRenderer, onReady?: () => v
       coverTex: { value: loadDataTexture(loader, "/map/cover.png", anisotropy) },
     },
   });
-  // 512×256 сегмента: при ~0.7° на сегмент сферата е гладка дори от няколко км височина
+  // 512×256 segments: at ~0.7° per segment the sphere looks smooth even from a few km up
   const mesh = new THREE.Mesh(new THREE.SphereGeometry(1, 512, 256), material);
-  // SphereGeometry започва от дължина −180° по оста −X; при нас 0° е към +Z.
+  // SphereGeometry starts at longitude −180° on the −X axis; ours has 0° towards +Z.
   mesh.rotation.y = -Math.PI / 2;
   return mesh;
 }
