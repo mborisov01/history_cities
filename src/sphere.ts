@@ -9,6 +9,7 @@ import { KNOWLEDGE_TO_UNLOCK, Progress, TERRAIN_NAMES, TRANSPORT, type GameEvent
 import { loadTerrain, terrainAt, type TerrainKind } from "./terrain";
 import { makeQuest, makeQuiz, type Quiz } from "./quests";
 import { Guide } from "./guide";
+import { buildRoadNetwork, RoadLayer, roadStyle, type Road } from "./roads";
 
 // Наръчникът с правилата — създава се първи, за да хваща клавишите преди играта.
 const guide = new Guide();
@@ -154,8 +155,11 @@ function updateHud() {
   const t = TRANSPORT[transportNow];
   setText(hud.icon, t.icon);
   setText(hud.mount, t.name);
-  const factor = terrainNow && transportNow !== "plane" ? progress.terrainFactor(transportNow, terrainNow) : 1;
-  setText(hud.terrain, terrainNow ? `${TERRAIN_NAMES[terrainNow]}${factor !== 1 ? ` ×${factor}` : ""}` : "Вода");
+  const onRoad = roadNow && transportNow !== "plane";
+  const style = roadStyle(cityLayer.currentEra);
+  const factor = onRoad ? style.factor : terrainNow && transportNow !== "plane" ? progress.terrainFactor(transportNow, terrainNow) : 1;
+  const where = onRoad ? `🛣️ ${style.name}` : terrainNow ? TERRAIN_NAMES[terrainNow] : "Море";
+  setText(hud.terrain, `${where}${factor !== 1 ? ` ×${factor}` : ""}`);
   hud.terrain.className = `hud-terrain${factor > 1 ? " good" : factor < 1 ? " bad" : ""}`;
   setText(hud.xp, String(progress.xp));
   setText(hud.speed, `${Math.round(speedNowKmS)} км/с`);
@@ -214,8 +218,97 @@ $("hud-reset").addEventListener("click", () => {
 
 // ---------- Древните градове ----------
 
-const cityLayer = new CityLayer(CITIES, R);
+// ---------- Вода, пристанища, пътища ----------
+
+const isWaterAt = (p: THREE.Vector3) => {
+  const { lat, lon } = toLatLon(p);
+  return mask.at(lat, lon) === OCEAN;
+};
+
+/** Пристанище: градът е на брега — до ~18 км от него има море. */
+const ports = new Set(
+  CITIES.filter((c) => {
+    const center = latLonToVec(c.lat, c.lon);
+    const east = new THREE.Vector3(0, 1, 0).cross(center).normalize();
+    const north = new THREE.Vector3().crossVectors(center, east);
+    for (const km of [4, 9, 14, 18]) {
+      for (let k = 0; k < 16; k++) {
+        const a = (k / 16) * Math.PI * 2;
+        const p = center
+          .clone()
+          .addScaledVector(east, (Math.cos(a) * km) / EARTH_RADIUS_KM)
+          .addScaledVector(north, (Math.sin(a) * km) / EARTH_RADIUS_KM)
+          .normalize();
+        if (isWaterAt(p)) return true;
+      }
+    }
+    return false;
+  }).map((c) => c.name),
+);
+const isPort = (c: City) => ports.has(c.name);
+
+const cityLayer = new CityLayer(CITIES, R, isPort);
 unitWorld.add(cityLayer.group);
+
+/** Пристанище (от текущата епоха), в чието квадратче е точката. */
+function portAt(p: THREE.Vector3) {
+  const city = cityLayer.cityAt(p);
+  return city && isPort(city) ? city : null;
+}
+
+// Пътищата се строят за всяка епоха от нейните градове (и се пазят); изминатото е в progress.roads.
+const roadLayer = new RoadLayer(progress.roads);
+unitWorld.add(roadLayer.group);
+const roadNetworks = new Map<number, Road[]>();
+function showRoads(era: number) {
+  if (!roadNetworks.has(era)) {
+    roadNetworks.set(era, buildRoadNetwork(CITIES.filter((c) => c.eras.includes(era)), isWaterAt));
+  }
+  roadLayer.show(roadNetworks.get(era)!, era);
+}
+
+/** На кораб ли е (по вода може само с кораб — качва се и слиза на пристанище). */
+let onWater = isWaterAt(walker.position);
+let roadNow: Road | null = null;
+let lastHint = 0;
+
+function hint(text: string) {
+  const now = performance.now();
+  if (now - lastHint < 2500) return;
+  lastHint = now;
+  toast({ kind: "quest", text });
+}
+
+/**
+ * Придвижване с правилата: във вода се влиза само от пристанище (качваш се на кораб),
+ * а от кораба се слиза само на пристанище. Самолетът лети навсякъде.
+ */
+function moveWalker(dt: number) {
+  const before = walker.position.clone();
+  walker.update(dt, readInput(), speedNowKmS / EARTH_RADIUS_KM);
+  const water = isWaterAt(walker.position);
+  if (transportNow === "plane") {
+    onWater = water;
+  } else if (water !== onWater) {
+    const port = portAt(walker.position) ?? portAt(before);
+    if (port) {
+      onWater = water;
+      const ship = TRANSPORT[progress.seaKind(cityLayer.currentEra)];
+      toast({ kind: "quest", text: onWater ? `⚓ Качи се на ${ship.name.toLowerCase()} в ${port.name}` : `⚓ Слезе на пристанище ${port.name}` });
+    } else {
+      // не може: връщаме го назад
+      walker.position.copy(before);
+      walker.heading.addScaledVector(before, -walker.heading.dot(before)).normalize();
+      hint(onWater ? "⚓ Можеш да слезеш само на пристанище" : "🌊 Не можеш да плуваш — качи се на кораб в пристанище ⚓");
+    }
+  }
+  walker.onWater = onWater;
+
+  // път под краката: по-бързо; изминатите отсечки стават зелени
+  const r = !onWater && transportNow !== "plane" ? roadLayer.roadAt(walker.position) : null;
+  roadNow = r?.road ?? null;
+  if (r?.changed) progress.saveSoon();
+}
 
 const popup = document.getElementById("city-popup")!;
 const CLOSE_AFTER_KM = 300; // прозорецът се затваря сам, когато човечето се отдалечи
@@ -377,6 +470,7 @@ function applyYear() {
     band.classList.toggle("active", band.dataset.era === String(era));
   }
   cityLayer.setEra(era);
+  showRoads(era);
   if (openCity && !cityLayer.isShown(openCity)) showPopup(null);
   else if (openCity) showPopup(openCity); // въпросът и задачата са за епохата
 }
@@ -467,12 +561,11 @@ const PLACE_NAMES = ["🌊 Океан", "🟩 Европа", "🟧 Северн�
 /** Вода или суша, какъв терен, с какво се движи и колко бързо — за текущия кадър. */
 function updateTransport() {
   const { lat, lon } = toLatLon(walker.position);
-  const inWater = mask.at(lat, lon) === OCEAN;
-  walker.swimming = inWater;
-  terrainNow = inWater ? null : terrainAt(lat, lon);
-  transportNow = progress.transport(cityLayer.currentEra, inWater);
+  terrainNow = onWater ? null : terrainAt(lat, lon);
+  transportNow = progress.transport(cityLayer.currentEra, onWater);
   walker.setTransport(transportNow);
-  speedNowKmS = progress.speedKmS(transportNow, transportNow === "plane" ? null : terrainNow);
+  const road = roadNow && transportNow !== "plane" ? roadStyle(cityLayer.currentEra).factor : 0;
+  speedNowKmS = progress.speedKmS(transportNow, transportNow === "plane" ? null : terrainNow, road);
 }
 
 function updateWhere() {
@@ -694,7 +787,7 @@ function frame(time: number) {
 
   updateIntro(time);
   updateTransport();
-  walker.update(dt, readInput(), speedNowKmS / EARTH_RADIUS_KM);
+  moveWalker(dt);
   updateCities();
   updateHud();
 

@@ -121,6 +121,20 @@ function makeHorse(): VehicleModel {
 
 // ---------- Кораби ----------
 
+/** Платноходна лодка от бронзовата епоха (като египетските и месопотамските). */
+function makeBoat(): VehicleModel {
+  const g = new THREE.Group();
+  const reed = mat("#b8925a");
+  const dark = mat("#5b3a1a");
+  g.add(ellipsoid(0.32, 0.2, 1.15, reed, 0, 0.02, 0)); // корпус
+  g.add(capsuleBetween(v(0, 0.1, -1.0), v(0, 0.5, -1.3), 0.06, reed)); // извит нос
+  g.add(capsuleBetween(v(0, 0.1, 1.0), v(0, 0.5, 1.3), 0.06, reed)); // извита кърма
+  g.add(box(0.5, 0.04, 1.4, dark, 0, 0.18, 0)); // палуба
+  g.add(capsuleBetween(v(0, 0.18, -0.25), v(0, 1.6, -0.25), 0.03, dark)); // мачта
+  g.add(box(0.85, 0.95, 0.02, mat("#efe3c2"), 0, 1.05, -0.25)); // платно
+  return { group: g, rider: "standing", riderY: 0.2, riderZ: 0.45, height: 1.6, floats: true };
+}
+
 /** Финикийска галера: квадратно платно с ивица и весла от двете страни. */
 function makeGalley(): VehicleModel {
   const g = new THREE.Group();
@@ -261,8 +275,8 @@ export class Walker {
   position = new THREE.Vector3(0, 0, 1);
   /** Накъде гледа (допирателен вектор). */
   heading = new THREE.Vector3(0, 1, 0);
-  /** Дали е във вода — плува или е на кораб. */
-  swimming = false;
+  /** Дали е на кораб (във вода). */
+  onWater = false;
   readonly object: THREE.Group;
 
   private model: THREE.Group;
@@ -275,7 +289,6 @@ export class Walker {
   private armR: THREE.Group;
   private phase = 0;
   private clock = 0;
-  private sink = 0;
 
   /** height — височина на човечето в единици на сферата (радиус = 1). */
   constructor(height: number) {
@@ -287,6 +300,7 @@ export class Walker {
     this.vehicles = {
       camel: makeCamel(),
       horse: makeHorse(),
+      boat: makeBoat(),
       galley: makeGalley(),
       caravel: makeCaravel(),
       steamship: makeSteamship(),
@@ -420,14 +434,6 @@ export class Walker {
       lerpRot(this.legR, 0);
       lerpRot(this.armL, 0.15);
       lerpRot(this.armR, 0.15);
-    } else if (!vehicle && this.kind === "swim") {
-      // кроул: ръцете се въртят напълно, краката леко ритат
-      const stroke = moving ? this.phase : this.phase + dt;
-      this.phase = stroke;
-      this.armL.rotation.x = -stroke;
-      this.armR.rotation.x = -stroke - Math.PI;
-      lerpRot(this.legL, Math.sin(stroke * 2) * 0.3);
-      lerpRot(this.legR, -Math.sin(stroke * 2) * 0.3);
     } else if (!vehicle) {
       lerpRot(this.legL, swing);
       lerpRot(this.legR, -swing);
@@ -462,10 +468,6 @@ export class Walker {
         this.rider.position.y += vehicle.group.position.y;
       }
     }
-
-    // Плуване: потъва до кръста; на кораб — не
-    this.sink += ((this.kind === "swim" ? 0.55 : 0) - this.sink) * ease;
-    this.model.position.y = -this.sink * this.model.scale.y;
   }
 
   private syncObject() {

@@ -3,11 +3,13 @@
 
 import { CITIES, ERAS, type City } from "./cities";
 import type { TerrainKind } from "./terrain";
+import type { VisitedRoads } from "./roads";
 
 // ---------- Транспорт ----------
 
 export type LandKind = "foot" | "camel" | "horse" | "train" | "car" | "plane";
-export type SeaKind = "swim" | "galley" | "caravel" | "steamship";
+/** По вода се пътува само с кораб — качваш се и слизаш на пристанище. */
+export type SeaKind = "boat" | "galley" | "caravel" | "steamship";
 export type TransportKind = LandKind | SeaKind;
 /** Животните се печелят в играта; машините идват с епохата. */
 export type AnimalKind = "foot" | "camel" | "horse";
@@ -19,7 +21,7 @@ export const TRANSPORT: Record<TransportKind, { name: string; icon: string; base
   train: { name: "Влак", icon: "🚂", baseKmS: 300 },
   car: { name: "Автомобил", icon: "🚗", baseKmS: 360 },
   plane: { name: "Самолет", icon: "✈️", baseKmS: 700 },
-  swim: { name: "Плуване", icon: "🏊", baseKmS: 15 },
+  boat: { name: "Лодка", icon: "🛶", baseKmS: 60 },
   galley: { name: "Галера", icon: "🚣", baseKmS: 90 },
   caravel: { name: "Каравела", icon: "⛵", baseKmS: 170 },
   steamship: { name: "Параход", icon: "🚢", baseKmS: 280 },
@@ -35,7 +37,7 @@ const SEA_FROM_ERA: [SeaKind, number][] = [
   ["steamship", 9], // 1800–1900
   ["caravel", 8], // 1500–1800
   ["galley", 3], // 1000–500 г. пр.н.е. — финикийските кораби
-];
+]; // преди това — платноходна лодка
 
 /** Как теренът влияе на скоростта (множител) за всяко средство по суша. */
 const TERRAIN_SPEED: Record<LandKind, Partial<Record<TerrainKind, number>>> = {
@@ -97,6 +99,7 @@ type Saved = {
   knowledge?: Record<string, number>;
   answers?: Record<string, boolean>;
   quest?: Quest | null;
+  roads?: Record<string, number[]>;
 };
 
 const STORAGE_KEY = "history-cities:progress";
@@ -136,10 +139,10 @@ export class Progress {
     return this.mount;
   }
 
-  /** Средство по вода в дадена епоха (преди корабите — плуване). */
+  /** Кораб в дадена епоха (най-рано — платноходна лодка). */
   seaKind(era: number): SeaKind {
     for (const [kind, from] of SEA_FROM_ERA) if (era >= from) return kind;
-    return "swim";
+    return "boat";
   }
 
   /** С какво се движи в момента: самолетът лети и над водата. */
@@ -158,9 +161,28 @@ export class Progress {
     return (TERRAIN_SPEED as Record<string, Partial<Record<TerrainKind, number>>>)[kind]?.[terrain] ?? 1;
   }
 
-  /** Скорост в км/с: базовата на средството × XP × терен. */
-  speedKmS(kind: TransportKind, terrain: TerrainKind | null) {
-    return TRANSPORT[kind].baseKmS * this.xpFactor * (terrain ? this.terrainFactor(kind, terrain) : 1);
+  /**
+   * Скорост в км/с: базовата на средството × XP × терен.
+   * По път теренът не пречи — важи множителят на пътя (по пътя е най-бързо).
+   */
+  speedKmS(kind: TransportKind, terrain: TerrainKind | null, roadFactor = 0) {
+    const ground = terrain ? this.terrainFactor(kind, terrain) : 1;
+    return TRANSPORT[kind].baseKmS * this.xpFactor * Math.max(ground, roadFactor);
+  }
+
+  // ---------- Изминати пътища ----------
+
+  /** Отсечките от пътищата, по които е минато (споделя се с RoadLayer). */
+  readonly roads: VisitedRoads = new Map();
+  private saveTimer: ReturnType<typeof setTimeout> | null = null;
+
+  /** Запазва малко по-късно (отсечките се сменят често при бързо движение). */
+  saveSoon() {
+    if (this.saveTimer) return;
+    this.saveTimer = setTimeout(() => {
+      this.saveTimer = null;
+      this.save();
+    }, 1500);
   }
 
   // ---------- Посещения ----------
@@ -278,10 +300,11 @@ export class Progress {
     this.horseEra = false;
     this.knowledge = {};
     this.answers = {};
+    this.roads.clear();
     this.save();
   }
 
-  private save() {
+  save() {
     const data: Saved = {
       xp: this.xp,
       visits: [...this.visits],
@@ -293,6 +316,7 @@ export class Progress {
       knowledge: Object.fromEntries(Object.entries(this.knowledge).map(([k, v]) => [k, v])),
       answers: this.answers,
       quest: this.quest,
+      roads: Object.fromEntries([...this.roads].map(([k, set]) => [k, [...set]])),
     };
     try {
       localStorage.setItem(STORAGE_KEY, JSON.stringify(data));
@@ -316,6 +340,7 @@ export class Progress {
       this.answers = data.answers ?? {};
       const q = data.quest;
       this.quest = q && CITIES.some((c) => c.name === q.to) ? q : null;
+      for (const [k, chunks] of Object.entries(data.roads ?? {})) this.roads.set(k, new Set(chunks));
     } catch {
       // повредени данни — започваме отначало
     }

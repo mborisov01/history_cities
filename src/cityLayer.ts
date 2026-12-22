@@ -70,8 +70,11 @@ export class CityLayer {
   private activeTex = squareTexture("rgba(255, 214, 90, 0.95)", "#c0392b");
   private visitedTex = squareTexture("rgba(110, 190, 90, 0.85)", "#1f4d14");
 
-  /** worldScale — мащабът на групата, в която ще бъде `group` (заради надписите). */
-  constructor(cities: City[], worldScale = 1) {
+  /**
+   * worldScale — мащабът на групата, в която ще бъде `group` (заради надписите).
+   * isPort — градовете с пристанище получават ⚓ пред името.
+   */
+  constructor(cities: City[], worldScale = 1, isPort: (city: City) => boolean = () => false) {
     const size = CITY_SQUARE_KM / EARTH_RADIUS_KM;
     for (const city of cities) {
       const center = latLonToVec(city.lat, city.lon);
@@ -91,7 +94,7 @@ export class CityLayer {
       square.position.copy(center).multiplyScalar(1 + 0.02 / EARTH_RADIUS_KM); // 20 м над сферата
       square.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(east, north, center));
 
-      const label = labelSprite(city.name, worldScale);
+      const label = labelSprite(isPort(city) ? `⚓ ${city.name}` : city.name, worldScale);
       label.position.copy(center).multiplyScalar(1 + 1 / EARTH_RADIUS_KM);
 
       this.group.add(square, label);
@@ -99,8 +102,8 @@ export class CityLayer {
     }
   }
 
-  /** Град, в чието квадратче е точката (или null); при застъпване — най-близкият. */
-  private cityAt(p: THREE.Vector3) {
+  /** Град (от текущата епоха), в чието квадратче е точката, или null; при застъпване — най-близкият. */
+  cityAt(p: THREE.Vector3) {
     const half = CITY_SQUARE_KM / 2;
     const d = new THREE.Vector3();
     let best: City | null = null;

@@ -12,6 +12,7 @@ import {
   XP_PER_CITY,
   XP_PER_ERA,
 } from "./game";
+import { ROAD_STYLES } from "./roads";
 
 const SEEN_KEY = "history-cities:guide-seen";
 const t = (k: keyof typeof TRANSPORT) => `${TRANSPORT[k].icon} ${TRANSPORT[k].name.toLowerCase()} (${TRANSPORT[k].baseKmS} км/с)`;
@@ -87,10 +88,22 @@ const PAGES: { icon: string; title: string; html: string }[] = [
         <li>${t("camel")} — при <b>${CAMEL_XP} XP</b></li>
         <li>${t("horse")} — след <b>${HORSE_MESOPOTAMIA_CITIES} града в Месопотамия</b> и град от епохите около <b>1000 г. пр.н.е.</b></li>
         <li>С новите епохи: ${t("train")} от 1800 г., ${t("car")} от 1900 г., ${t("plane")} от 1950 г.</li>
-        <li>По вода: плуваш, а от 1000 г. пр.н.е. — ${t("galley")}, после ${t("caravel")} и ${t("steamship")}.</li>
+        <li>По вода — само с кораб: ${t("boat")}, от 1000 г. пр.н.е. ${t("galley")}, после ${t("caravel")} и ${t("steamship")}.</li>
       </ul>
       <p><b>Теренът има значение:</b> камилата е бърза в пустинята, конят — в равнините, а планините забавят всички.
       Таблото показва терена и множителя.</p>`,
+  },
+  {
+    icon: "🛣️",
+    title: "Пътища и пристанища",
+    html: `
+      <p><b>По пътя е най-бързо</b> — пътят отменя забавянето от терена. Пътищата растат и се подобряват с епохите:</p>
+      <ul>
+        ${ROAD_STYLES.map((r) => `<li>${r.name} — ×${r.factor}</li>`).join("")}
+      </ul>
+      <p>Изминатите отсечки стават <span class="guide-green">зелени</span>.</p>
+      <p><b>Не можеш да плуваш.</b> В морето влизаш само от <b>пристанище ⚓</b> (градовете на брега) — там се качваш
+      на кораб. И слизаш пак само на пристанище.</p>`,
   },
   {
     icon: "🧭",
