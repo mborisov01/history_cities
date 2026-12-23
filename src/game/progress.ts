@@ -88,8 +88,8 @@ export const THIRSTY_FACTOR = 0.4;
 
 export type ShopItem = "water" | "food" | "gear";
 export const SHOP: Record<ShopItem, { name: string; icon: string; price: number; note: string }> = {
-  water: { name: "Вода", icon: "💧", price: 2, note: `1 на ${WATER_KM} км в пустинята` },
-  food: { name: "Храна", icon: "🍞", price: 3, note: `1 на ${FOOD_KM} км по суша` },
+  water: { name: "Вода", icon: "💧", price: 2, note: "1 на ден път в пустинята (до река — без)" },
+  food: { name: "Храна", icon: "🍞", price: 3, note: "1 на ден път" },
   gear: { name: "Планинска екипировка", icon: "🧗", price: 25, note: "за постоянно — минаваш през планините" },
 };
 
@@ -404,6 +404,27 @@ export class Progress {
     const events: GameEvent[] = [];
     if (hadFood && this.food === 0) events.push({ kind: "quest", text: "🍞 Свърши храната — гладен си и си по-бавен. Купи от търговец." });
     if (hadWater && this.water === 0) events.push({ kind: "quest", text: "💧 Свърши водата — в пустинята си много по-бавен. Купи от търговец." });
+    return events;
+  }
+
+  /** One day on the road (turn-based journey): 1 food, and 1 water on a desert day away from rivers. */
+  consumeDay(inDesert: boolean) {
+    const before = { food: this.food, water: this.water };
+    this.food = Math.max(0, this.food - 1);
+    if (inDesert) this.water = Math.max(0, this.water - 1);
+    this.save();
+    const events: GameEvent[] = [];
+    if (before.food > 0 && this.food === 0) events.push({ kind: "quest", text: "🍞 Свърши храната — гладен си и вървиш по-бавно." });
+    else if (before.food === 0) events.push({ kind: "quest", text: "🍞 Гладуваш — днес извървя по-малко." });
+    if (inDesert && before.water > 0 && this.water === 0) events.push({ kind: "quest", text: "💧 Свърши водата — в пустинята това е опасно." });
+    return events;
+  }
+
+  /** XP from a story event (may earn an animal). */
+  addXp(xp: number): GameEvent[] {
+    this.xp = Math.max(0, this.xp + xp);
+    const events = this.checkMount();
+    this.save();
     return events;
   }
 

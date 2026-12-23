@@ -30,6 +30,11 @@ import { Atmosphere } from "./world/atmosphere";
 import { RiverLayer } from "./world/rivers";
 import { PalmLayer, rng } from "./scene/palms";
 import { AncientLayer, has3DModel } from "./scene/ancientSites";
+import { Story, type EventContext } from "./game/story";
+import { dayInDesert, estimate, indexAt, planRoute, pointAt, type Route, type RouteEstimate } from "./game/journey";
+import type { Effect, JourneyEvent } from "./data/events";
+import { RouteLine } from "./scene/routeLine";
+import { EventCard, Journal, TripPanel } from "./ui/journeyUi";
 
 // The rules guide — created first so it catches keys before the game does.
 const guide = new Guide();
@@ -137,6 +142,7 @@ const START = (() => {
 })();
 
 const progress = new Progress();
+const story = new Story();
 const walker = new Walker(PERSON_HEIGHT);
 walker.placeAt(latLonToVec(START.lat, START.lon));
 unitWorld.add(walker.object);
@@ -188,7 +194,7 @@ function updateHud() {
   const hungry = food <= 0 && usesSupplies(transportNow);
   setText(
     hud.inventory,
-    `🪙 ${progress.gold}   💧 ${water}   🍞 ${food}   🧗 ${progress.gear ? "✓" : "—"}   🔎 ${progress.discoveredCount}/${hiddenLayer.count}${hungry ? "   · гладен ×0.5" : ""}${thirsty ? "   · жаден ×0.4" : ""}`,
+    `📅 Ден ${story.day}   🪙 ${progress.gold}   💧 ${water}   🍞 ${food}   🧗 ${progress.gear ? "✓" : "—"}   🔎 ${progress.discoveredCount}/${hiddenLayer.count}${hungry ? "   · гладен ×0.5" : ""}${thirsty ? "   · жаден ×0.4" : ""}`,
   );
   hud.inventory.classList.toggle("warn", hungry || thirsty);
   setText(hud.speed, `${Math.round(speedNowKmS)} км/с`);
@@ -239,6 +245,9 @@ function showEvents(events: GameEvent[]) {
 $("hud-reset").addEventListener("click", () => {
   if (!confirm("Да започнем ли играта отначало? XP, знанието, животните и задачата ще се загубят.")) return;
   progress.reset();
+  story.reset();
+  cancelPlan();
+  if (trip) finishTrip(false);
   showPlace(null);
   fog.reset();
   fog.reveal(walker.position);
@@ -763,8 +772,16 @@ const keys = new Set<string>();
 const CONTROL_KEYS = ["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "KeyW", "KeyA", "KeyS", "KeyD"];
 window.addEventListener("keydown", (e) => {
   if (guide.isOpen) return;
+  if (eventCard.isOpen || journal.isOpen) {
+    if (e.code === "Escape") journal.close();
+    return;
+  }
+  if (e.code === "Escape" && plan) cancelPlan();
+  if (e.code === "Enter" && plan) startTrip();
   if (CONTROL_KEYS.includes(e.code)) {
     e.preventDefault();
+    if (trip) return; // on the road — the journey moves the traveller
+    if (plan) cancelPlan(); // walking on foot discards the planned route
     setFollow(true); // walking brings the camera back to the traveller
     if (introPending) {
       // impatient player: skip the descent (smoothly)
@@ -809,6 +826,278 @@ function updateWhere() {
   const f = (x: number) => Math.abs(x).toFixed(2);
   const city = openCity ? ` · 🏛️ ${openCity.name}` : "";
   whereEl.textContent = `${f(lat)}° ${lat >= 0 ? "с.ш." : "ю.ш."}, ${f(lon)}° ${lon >= 0 ? "и.д." : "з.д."} · ${PLACE_NAMES[kind]}${city}`;
+}
+
+// ---------- Turn-based journey: pick a destination, travel day by day, events on the road ----------
+
+const routeLine = new RouteLine(R);
+unitWorld.add(routeLine.group);
+const tripPanel = new TripPanel();
+const eventCard = new EventCard();
+const journal = new Journal();
+$("journal").addEventListener("click", () => journal.open(story.journal));
+
+/** Seconds of animation per travel day. */
+const DAY_SECONDS = 1.6;
+const TRAVEL_ALTITUDE = 70 / EARTH_RADIUS_KM; // the camera rises a little while travelling
+const SNAP_KM = 15; // a click this close to a city / discovered place targets it
+
+type Plan = { route: Route; target: string; est: RouteEstimate };
+type Trip = {
+  route: Route;
+  target: string;
+  estDays: number;
+  total: number; // effort at the destination
+  effort: number; // where we are now
+  dayStart: number;
+  dayEnd: number;
+  dayOfTrip: number;
+  waiting: boolean; // the day is over — an event card is open
+};
+let plan: Plan | null = null;
+let trip: Trip | null = null;
+const tripPos = new THREE.Vector3();
+const tripDir = new THREE.Vector3();
+
+function directionWord(from: THREE.Vector3, to: THREE.Vector3) {
+  const dir = to.clone().addScaledVector(from, -to.dot(from));
+  const bearing = dir.lengthSq() > 1e-12 ? bearingOf(from, dir.normalize()) : null;
+  return bearing === null ? "" : DIRECTION_WORDS[Math.round(bearing / 45) % 8];
+}
+
+/** The destination for a clicked point: a nearby (revealed) city or discovered place, else the point itself. */
+function resolveTarget(p: THREE.Vector3): { point: THREE.Vector3; name: string } {
+  const revealed = (lat: number, lon: number) => debug.noFog || debug.revealAll || fog.isRevealed(lat, lon);
+  let best: { point: THREE.Vector3; name: string; km: number } | null = null;
+  for (const c of CITIES) {
+    if (!cityLayer.isShown(c) || !revealed(c.lat, c.lon)) continue;
+    const km = CityLayer.distanceKm(p, c);
+    if (km < SNAP_KM && (!best || km < best.km)) best = { point: latLonToVec(c.lat, c.lon), name: c.name, km };
+  }
+  for (const pl of hiddenLayer.places) {
+    if (!progress.isDiscovered(pl) && !debug.revealAll) continue;
+    const v = latLonToVec(pl.lat, pl.lon);
+    const km = p.angleTo(v) * EARTH_RADIUS_KM;
+    if (km < SNAP_KM && (!best || km < best.km)) best = { point: v, name: `${HIDDEN_KINDS[pl.kind].icon} ${pl.name}`, km };
+  }
+  if (best) return best;
+  const { lat, lon } = toLatLon(p);
+  const unknown = !revealed(lat, lon);
+  return { point: p, name: unknown ? `непознатата земя на ${directionWord(walker.position, p).replace("на ", "")}` : "избраното място" };
+}
+
+function cancelPlan() {
+  plan = null;
+  routeLine.clear();
+  if (!trip) tripPanel.hide();
+}
+
+function planTrip(clicked: THREE.Vector3) {
+  if (trip || eventCard.isOpen) return;
+  if (!costGrid) return hint("🗺️ Картата още се зарежда…");
+  if (onWater) return hint("⚓ Пътуването по вода още не е готово — слез на пристанище");
+  if (isWaterAt(clicked)) return hint("🌊 Там е вода — избери място на сушата");
+  const { point, name } = resolveTarget(clicked);
+  if (walker.position.angleTo(point) * EARTH_RADIUS_KM < 3) return hint("📍 Вече си тук");
+  const era = cityLayer.currentEra;
+  const kind = progress.landKind(era);
+  const route = planRoute(costGrid, walker.position, point, kind, {
+    factor: (p) => {
+      const { lat, lon } = toLatLon(p);
+      return progress.terrainFactor(kind, terrainAt(lat, lon));
+    },
+    isDesert: (p) => {
+      const { lat, lon } = toLatLon(p);
+      return terrainAt(lat, lon) === "desert";
+    },
+    byRiver: (p) => rivers.isNear(p, 4),
+  });
+  if (!route) return hint("🚫 Дотам няма път по суша");
+  const est = estimate(route);
+  plan = { route, target: name, est };
+  routeLine.show(route.points);
+  const warns: string[] = [];
+  if (est.food > progress.food) warns.push("храната няма да стигне — гладен вървиш наполовина");
+  if (est.water > progress.water) warns.push("водата няма да стигне за пустинята");
+  const straight = walker.position.angleTo(point) * EARTH_RADIUS_KM;
+  if (route.km > straight * 1.5 && route.km - straight > 30) warns.push("пътят заобикаля планини или вода");
+  tripPanel.plan(name, route.km, est, { food: progress.food, water: progress.water }, warns.length ? `⚠️ ${warns.join("; ")}` : null);
+}
+
+function startTrip() {
+  if (!plan) return;
+  const total = plan.route.effort[plan.route.effort.length - 1];
+  trip = { route: plan.route, target: plan.target, estDays: plan.est.days, total, effort: 0, dayStart: 0, dayEnd: 0, dayOfTrip: 0, waiting: false };
+  plan = null;
+  showPopup(null);
+  showPlace(null);
+  dismissedCity = cityLayer.cityAt(walker.position); // leaving: don't reopen the window of the city we start from
+  setFollow(true);
+  altitudeGoal = Math.max(altitudeGoal, TRAVEL_ALTITUDE);
+  startDay();
+}
+
+/** A new travel day: how far it reaches depends on hunger and thirst. */
+function startDay() {
+  if (!trip) return;
+  const i = indexAt(trip.route, trip.effort);
+  const desertNow = trip.route.desert[i] && !trip.route.river[i];
+  const budget = usesSupplies(transportNow) ? progress.supplyFactor(desertNow) : 1;
+  trip.dayStart = trip.effort;
+  trip.dayEnd = Math.min(trip.total, trip.effort + budget);
+  trip.dayOfTrip++;
+  trip.waiting = false;
+  routeLine.show(trip.route.points, i);
+  tripPanel.travel(trip.target, story.day, trip.dayOfTrip, trip.estDays);
+}
+
+function placeOnRoute() {
+  if (!trip) return;
+  pointAt(trip.route, trip.effort, tripPos, tripDir);
+  walker.position.copy(tripPos);
+  if (tripDir.lengthSq() > 0.5) walker.heading.copy(tripDir);
+}
+
+const IDLE: WalkInput = { forward: 0, turn: 0, run: false };
+const WALKING: WalkInput = { forward: 1, turn: 0, run: false };
+
+function updateTrip(dt: number) {
+  if (!trip || trip.waiting || guide.isOpen) {
+    walker.update(dt, IDLE, 0);
+    return;
+  }
+  const rate = (trip.dayEnd - trip.dayStart) / DAY_SECONDS;
+  trip.effort = Math.min(trip.dayEnd, trip.effort + rate * dt);
+  placeOnRoute();
+  walker.update(dt, WALKING, 0); // moved along the route already — only the walking animation
+  const r = roadLayer.roadAt(walker.position); // travelled road segments turn green as before
+  roadNow = r?.road ?? null;
+  if (r?.changed) progress.saveSoon();
+  if (trip.effort >= trip.dayEnd) endOfDay();
+}
+
+function endOfDay() {
+  if (!trip) return;
+  const desert = dayInDesert(trip.route, trip.dayStart, trip.effort);
+  story.day++;
+  story.save();
+  if (usesSupplies(transportNow)) showEvents(progress.consumeDay(desert));
+  if (trip.effort >= trip.total) return finishTrip(true);
+  trip.waiting = true;
+  const { lat, lon } = toLatLon(walker.position);
+  const i = indexAt(trip.route, trip.effort);
+  const ctx: EventContext = {
+    era: cityLayer.currentEra,
+    lat,
+    lon,
+    desert: trip.route.desert[i],
+    river: trip.route.river[i],
+    mount: progress.mount,
+    gold: progress.gold,
+    food: progress.food,
+    water: progress.water,
+  };
+  const ev = story.pickEvent(ctx);
+  if (ev) showJourneyEvent(ev, ctx);
+  else startDay();
+}
+
+function showJourneyEvent(ev: JourneyEvent, ctx: EventContext) {
+  story.markSeen(ev);
+  let stop = false;
+  eventCard.show(
+    ev,
+    story.day,
+    (c) => story.blocked(c, ctx),
+    (c) => {
+      if (c.journal) story.write(c.journal);
+      stop = !!c.effect?.stop;
+      return applyEffect(c.effect, ctx.desert && !ctx.river);
+    },
+    () => {
+      if (!trip) return;
+      if (stop || trip.effort >= trip.total) finishTrip(trip.effort >= trip.total);
+      else startDay();
+    },
+  );
+}
+
+/** Applies a choice's consequences; returns extra lines for the card (e.g. what the rumor revealed). */
+function applyEffect(e: Effect | undefined, desert: boolean): string[] {
+  if (!e) return [];
+  const lines: string[] = [];
+  progress.gold = Math.max(0, progress.gold + (e.gold ?? 0));
+  progress.food = Math.max(0, progress.food + (e.food ?? 0));
+  progress.water = Math.max(0, progress.water + (e.water ?? 0));
+  if (e.xp) showEvents(progress.addXp(e.xp));
+  if (e.flag) story.setFlag(e.flag);
+  for (let d = 0; d < (e.days ?? 0); d++) {
+    story.day++;
+    if (usesSupplies(transportNow)) showEvents(progress.consumeDay(desert));
+  }
+  if (e.advance && trip) {
+    trip.effort = Math.min(trip.total, trip.effort + e.advance);
+    placeOnRoute();
+  }
+  if (e.rumor) lines.push(rumor());
+  story.save();
+  progress.save();
+  updateHud();
+  return lines;
+}
+
+/** Someone tells you about the nearest undiscovered hidden place: it appears on the map. */
+function rumor() {
+  const near = hiddenLayer.places
+    .filter((pl) => pl.kind !== "well" && !progress.isDiscovered(pl))
+    .map((pl) => {
+      const v = latLonToVec(pl.lat, pl.lon);
+      return { pl, v, km: walker.position.angleTo(v) * EARTH_RADIUS_KM };
+    })
+    .filter((o) => o.km < 400)
+    .sort((a, b) => a.km - b.km)[0];
+  if (!near) return "…но не научаваш нищо ново: всички места наоколо вече ги знаеш.";
+  showEvents(progress.spotPlace(near.pl));
+  fog.reveal(near.v, 25);
+  const k = HIDDEN_KINDS[near.pl.kind];
+  return `🗺️ ${k.icon} ${near.pl.name} (${k.title.toLowerCase()}) — на около ${Math.round(near.km / 5) * 5} км ${directionWord(walker.position, near.v)}. Отбелязано е на картата.`;
+}
+
+function finishTrip(arrived: boolean) {
+  if (!trip) return;
+  const t = trip;
+  trip = null;
+  routeLine.clear();
+  tripPanel.hide();
+  altitudeGoal = PLAY_ALTITUDE;
+  if (!arrived && t.effort > t.dayStart + 0.1) story.day++; // a partial day still counts
+  story.save();
+  toast({ kind: "quest", text: arrived ? `🏁 Пристигна: ${t.target} · ${t.dayOfTrip} ${t.dayOfTrip === 1 ? "ден" : "дни"} път` : "⛺ Спря да почиваш" });
+  updateHud();
+}
+
+tripPanel.onGo = startTrip;
+tripPanel.onCancel = cancelPlan;
+tripPanel.onStop = () => finishTrip(false);
+
+// Clicking the map (without dragging) picks a destination; a double click keeps its old meaning.
+const raycaster = new THREE.Raycaster();
+const globeSphere = new THREE.Sphere(new THREE.Vector3(), R);
+let clickTimer: ReturnType<typeof setTimeout> | null = null;
+function clickedPoint(x: number, y: number) {
+  const rect = renderer.domElement.getBoundingClientRect();
+  const ndc = new THREE.Vector2(((x - rect.left) / rect.width) * 2 - 1, -((y - rect.top) / rect.height) * 2 + 1);
+  raycaster.setFromCamera(ndc, camera);
+  const hit = raycaster.ray.intersectSphere(globeSphere, new THREE.Vector3());
+  return hit ? hit.divideScalar(R).normalize() : null;
+}
+function onMapClick(x: number, y: number) {
+  if (clickTimer) clearTimeout(clickTimer);
+  clickTimer = setTimeout(() => {
+    clickTimer = null;
+    const p = clickedPoint(x, y);
+    if (p) planTrip(p);
+  }, 260);
 }
 
 // ---------- Camera ----------
@@ -962,6 +1251,7 @@ canvas.addEventListener("pointerdown", (e) => {
   if (e.button !== 0 && e.button !== 2) return;
   stopIntro();
   drag = { button: e.button, x: e.clientX, y: e.clientY };
+  pressAt = { x: e.clientX, y: e.clientY, moved: 0 };
   canvas.setPointerCapture(e.pointerId);
   if (e.button === 0) canvas.style.cursor = "grabbing";
 });
@@ -971,12 +1261,14 @@ canvas.addEventListener("pointermove", (e) => {
   const dy = e.clientY - drag.y;
   drag.x = e.clientX;
   drag.y = e.clientY;
+  if (pressAt) pressAt.moved += Math.abs(dx) + Math.abs(dy);
   if (drag.button === 2) {
     yaw += dx * 0.006;
     tilt = THREE.MathUtils.clamp(tilt - dy * 0.006, MIN_TILT, MAX_TILT);
     return;
   }
   // Left button: the map is "grabbed" — how many radians on the sphere one pixel is at this height.
+  if (pressAt && pressAt.moved < 6) return; // could still be a click
   if (followBox.checked) setFollow(false);
   const fov = THREE.MathUtils.degToRad(camera.fov);
   const radPerPx = Math.min((2 * altitude * Math.tan(fov / 2)) / viewport.clientHeight, Math.PI / viewport.clientHeight);
@@ -988,11 +1280,24 @@ const endDrag = () => {
   drag = null;
   canvas.style.cursor = "";
 };
-canvas.addEventListener("pointerup", endDrag);
-canvas.addEventListener("pointercancel", endDrag);
+let pressAt: { x: number; y: number; moved: number } | null = null;
+canvas.addEventListener("pointerup", (e) => {
+  // a left click without dragging: pick a destination
+  if (e.button === 0 && pressAt && pressAt.moved < 6) {
+    onMapClick(e.clientX, e.clientY);
+  }
+  pressAt = null;
+  endDrag();
+});
+canvas.addEventListener("pointercancel", () => {
+  pressAt = null;
+  endDrag();
+});
 
 // Double click — back to the traveller, right behind them.
 canvas.addEventListener("dblclick", () => {
+  if (clickTimer) clearTimeout(clickTimer);
+  clickTimer = null;
   yaw = 0;
   tilt = DEFAULT_TILT;
   setFollow(true);
@@ -1022,7 +1327,8 @@ function frame(time: number) {
 
   updateIntro(time);
   updateTransport();
-  moveWalker(dt);
+  if (trip) updateTrip(dt);
+  else moveWalker(dt);
   fog.reveal(walker.position);
   fog.flush();
   updateCities();
