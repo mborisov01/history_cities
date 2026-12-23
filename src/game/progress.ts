@@ -407,6 +407,14 @@ export class Progress {
     return events;
   }
 
+  /** XP from a story event (may earn an animal). */
+  addXp(xp: number): GameEvent[] {
+    this.xp = Math.max(0, this.xp + xp);
+    const events = this.checkMount();
+    this.save();
+    return events;
+  }
+
   /** Speed multiplier from hunger and thirst. */
   supplyFactor(inDesert: boolean) {
     return (this.food > 0 ? 1 : HUNGRY_FACTOR) * (inDesert && this.water <= 0 ? THIRSTY_FACTOR : 1);

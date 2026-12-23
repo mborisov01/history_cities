@@ -210,6 +210,17 @@ export class RiverLayer {
     return this.points.some((q) => p.dot(q) >= cos);
   }
 
+  /** Distance (km) to the nearest river point, or Infinity if none is within maxKm. */
+  distanceKm(p: THREE.Vector3, maxKm: number) {
+    const cos = Math.cos(maxKm / EARTH_RADIUS_KM);
+    let best = -1;
+    for (const q of this.points) {
+      const d = p.dot(q);
+      if (d > best) best = d;
+    }
+    return best >= cos ? Math.acos(Math.min(1, best)) * EARTH_RADIUS_KM : Infinity;
+  }
+
   /**
    * Points along the river banks every ~stepKm (for palms): [point on the unit sphere, side vector, half width in km].
    */

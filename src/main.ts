@@ -30,9 +30,26 @@ import { Atmosphere } from "./world/atmosphere";
 import { RiverLayer } from "./world/rivers";
 import { PalmLayer, rng } from "./scene/palms";
 import { AncientLayer, has3DModel } from "./scene/ancientSites";
+import { DAY_KM, Story, type EventContext } from "./game/story";
+import type { Effect, JourneyEvent } from "./data/events";
+import { EventCard, Journal } from "./ui/journeyUi";
+import { Sound } from "./audio/sound";
+import { SENSE_KM } from "./data/hiddenPlaces";
 
 // The rules guide — created first so it catches keys before the game does.
 const guide = new Guide();
+// Procedural sound (src/audio/sound.ts); starts on the first click or key press.
+const sound = new Sound();
+const soundButton = document.getElementById("sound")!;
+const showSoundState = () => {
+  soundButton.textContent = sound.enabled ? "🔊" : "🔇";
+  soundButton.title = sound.enabled ? "Звукът е включен — клик: изключи" : "Звукът е изключен — клик: включи";
+};
+soundButton.addEventListener("click", () => {
+  sound.enabled = !sound.enabled;
+  showSoundState();
+});
+showSoundState();
 
 const viewport = document.getElementById("viewport")!;
 const followBox = document.getElementById("follow") as HTMLInputElement;
@@ -137,6 +154,7 @@ const START = (() => {
 })();
 
 const progress = new Progress();
+const story = new Story();
 const walker = new Walker(PERSON_HEIGHT);
 walker.placeAt(latLonToVec(START.lat, START.lon));
 unitWorld.add(walker.object);
@@ -188,7 +206,7 @@ function updateHud() {
   const hungry = food <= 0 && usesSupplies(transportNow);
   setText(
     hud.inventory,
-    `🪙 ${progress.gold}   💧 ${water}   🍞 ${food}   🧗 ${progress.gear ? "✓" : "—"}   🔎 ${progress.discoveredCount}/${hiddenLayer.count}${hungry ? "   · гладен ×0.5" : ""}${thirsty ? "   · жаден ×0.4" : ""}`,
+    `📅 Ден ${story.day}   🪙 ${progress.gold}   💧 ${water}   🍞 ${food}   🧗 ${progress.gear ? "✓" : "—"}   🔎 ${progress.discoveredCount}/${hiddenLayer.count}${hungry ? "   · гладен ×0.5" : ""}${thirsty ? "   · жаден ×0.4" : ""}`,
   );
   hud.inventory.classList.toggle("warn", hungry || thirsty);
   setText(hud.speed, `${Math.round(speedNowKmS)} км/с`);
@@ -232,6 +250,10 @@ function toast(event: GameEvent) {
 
 function showEvents(events: GameEvent[]) {
   events.forEach(toast);
+  // one sound for the batch — the most important one
+  if (events.some((e) => e.kind === "mount" || e.text.startsWith("🔓") || e.text.startsWith("Нова епоха"))) sound.fanfare();
+  else if (events.some((e) => e.text.startsWith("👁") || e.kind === "xp")) sound.discovery();
+  else if (events.some((e) => /\+\d+ 🪙|\(\+\d|Напълни|нагости/.test(e.text))) sound.coin();
   if (events.some((e) => e.text.startsWith("🔓"))) refreshBands();
   updateHud();
 }
@@ -239,6 +261,8 @@ function showEvents(events: GameEvent[]) {
 $("hud-reset").addEventListener("click", () => {
   if (!confirm("Да започнем ли играта отначало? XP, знанието, животните и задачата ще се загубят.")) return;
   progress.reset();
+  story.reset();
+  dayProgress = 0;
   showPlace(null);
   fog.reset();
   fog.reveal(walker.position);
@@ -379,6 +403,7 @@ function hint(text: string) {
   if (now - lastHint < 2500) return;
   lastHint = now;
   toast({ kind: "quest", text });
+  sound.bump();
 }
 
 /**
@@ -425,6 +450,7 @@ function moveWalker(dt: number) {
     const km = before.angleTo(walker.position) * EARTH_RADIUS_KM;
     if (km > 0) showEvents(progress.consume(km, terrainNow === "desert" && !byRiver));
   }
+  travelled(before.angleTo(walker.position) * EARTH_RADIUS_KM);
 }
 
 const popup = document.getElementById("city-popup")!;
@@ -763,6 +789,10 @@ const keys = new Set<string>();
 const CONTROL_KEYS = ["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "KeyW", "KeyA", "KeyS", "KeyD"];
 window.addEventListener("keydown", (e) => {
   if (guide.isOpen) return;
+  if (eventCard.isOpen || journal.isOpen) {
+    if (e.code === "Escape") journal.close();
+    return;
+  }
   if (CONTROL_KEYS.includes(e.code)) {
     e.preventDefault();
     setFollow(true); // walking brings the camera back to the traveller
@@ -809,6 +839,126 @@ function updateWhere() {
   const f = (x: number) => Math.abs(x).toFixed(2);
   const city = openCity ? ` · 🏛️ ${openCity.name}` : "";
   whereEl.textContent = `${f(lat)}° ${lat >= 0 ? "с.ш." : "ю.ш."}, ${f(lon)}° ${lon >= 0 ? "и.д." : "з.д."} · ${PLACE_NAMES[kind]}${city}`;
+}
+
+// ---------- Travel events: every "day on the road" may bring a scene with choices ----------
+
+const eventCard = new EventCard();
+const journal = new Journal();
+$("journal").addEventListener("click", () => journal.open(story.journal));
+
+/** Fraction of the current day on the road. */
+let dayProgress = 0;
+const IDLE: WalkInput = { forward: 0, turn: 0, run: false };
+const WALKING: WalkInput = { forward: 1, turn: 0, run: false };
+
+function travelled(km: number) {
+  if (km <= 0) return;
+  dayProgress += km / DAY_KM[transportNow];
+  while (dayProgress >= 1) {
+    dayProgress -= 1;
+    story.day++;
+    story.save();
+    maybeEvent();
+  }
+}
+
+/** At the end of a day on the road: maybe an event (not at sea, not by plane, not inside a city or place). */
+function maybeEvent() {
+  if (eventCard.isOpen || onWater || transportNow === "plane" || debug.noclip) return;
+  if (cityLayer.cityAt(walker.position) || hiddenLayer.placeAt(walker.position)) return;
+  const { lat, lon } = toLatLon(walker.position);
+  const ctx: EventContext = {
+    era: cityLayer.currentEra,
+    lat,
+    lon,
+    desert: terrainNow === "desert",
+    river: byRiver,
+    mount: progress.mount,
+    gold: progress.gold,
+    food: progress.food,
+    water: progress.water,
+  };
+  const ev = story.pickEvent(ctx);
+  if (ev) showJourneyEvent(ev, ctx);
+}
+
+function showJourneyEvent(ev: JourneyEvent, ctx: EventContext) {
+  story.markSeen(ev);
+  sound.eventSting();
+  keys.clear(); // the traveller stops; held keys don't carry on after the card
+  eventCard.show(
+    ev,
+    story.day,
+    (c) => story.blocked(c, ctx),
+    (c) => {
+      if (c.journal) story.write(c.journal);
+      return applyEffect(c.effect, ctx.desert && !ctx.river);
+    },
+    () => updateHud(),
+  );
+}
+
+/** Applies a choice's consequences; returns extra lines for the card (e.g. what the rumor revealed). */
+function applyEffect(e: Effect | undefined, desert: boolean): string[] {
+  if (!e) return [];
+  const lines: string[] = [];
+  progress.gold = Math.max(0, progress.gold + (e.gold ?? 0));
+  progress.food = Math.max(0, progress.food + (e.food ?? 0));
+  progress.water = Math.max(0, progress.water + (e.water ?? 0));
+  if (e.xp) showEvents(progress.addXp(e.xp));
+  if (e.flag) story.setFlag(e.flag);
+  // a lost day eats what a day of walking would
+  for (let d = 0; d < (e.days ?? 0); d++) {
+    story.day++;
+    if (usesSupplies(transportNow)) showEvents(progress.consume(DAY_KM[transportNow], desert));
+  }
+  if (e.advance) stepForward(e.advance * DAY_KM[transportNow]);
+  if (e.rumor) lines.push(rumor());
+  story.save();
+  progress.save();
+  updateHud();
+  return lines;
+}
+
+/** A free ride forward (a boat, a shortcut): km along the heading, stopping before water or mountains. */
+function stepForward(km: number) {
+  for (let i = 0; i < Math.round(km); i++) {
+    const before = walker.position.clone();
+    const heading = walker.heading.clone();
+    walker.update(1, WALKING, 1 / EARTH_RADIUS_KM);
+    const { lat, lon } = toLatLon(walker.position);
+    if (isWaterAt(walker.position) || (!progress.gear && terrainAt(lat, lon) === "mountain")) {
+      walker.position.copy(before);
+      walker.heading.copy(heading);
+      walker.update(0, IDLE, 0);
+      break;
+    }
+    fog.reveal(walker.position);
+  }
+}
+
+function directionWord(from: THREE.Vector3, to: THREE.Vector3) {
+  const dir = to.clone().addScaledVector(from, -to.dot(from));
+  const bearing = dir.lengthSq() > 1e-12 ? bearingOf(from, dir.normalize()) : null;
+  return bearing === null ? "" : DIRECTION_WORDS[Math.round(bearing / 45) % 8];
+}
+
+/** Someone tells you about the nearest undiscovered hidden place: it appears on the map. */
+function rumor() {
+  const near = hiddenLayer.places
+    .filter((pl) => pl.kind !== "well" && !progress.isDiscovered(pl))
+    .map((pl) => {
+      const v = latLonToVec(pl.lat, pl.lon);
+      return { pl, v, km: walker.position.angleTo(v) * EARTH_RADIUS_KM };
+    })
+    .filter((o) => o.km < 400)
+    .sort((a, b) => a.km - b.km)[0];
+  if (!near) return "…но не научаваш нищо ново: всички места наоколо вече ги знаеш.";
+  showEvents(progress.spotPlace(near.pl));
+  fog.reveal(near.v, 25);
+  const k = HIDDEN_KINDS[near.pl.kind];
+  return `🗺️ ${k.icon} ${near.pl.name} (${k.title.toLowerCase()}) — на около ${Math.round(near.km / 5) * 5} км ${directionWord(walker.position, near.v)}. Отбелязано е на картата.`;
 }
 
 // ---------- Camera ----------
@@ -1022,7 +1172,9 @@ function frame(time: number) {
 
   updateIntro(time);
   updateTransport();
-  moveWalker(dt);
+  framePosition.copy(walker.position);
+  if (eventCard.isOpen) walker.update(dt, IDLE, 0); // paused while choosing
+  else moveWalker(dt);
   fog.reveal(walker.position);
   fog.flush();
   updateCities();
@@ -1064,6 +1216,7 @@ function frame(time: number) {
   const cameraKm = (camera.position.length() / R - 1) * EARTH_RADIUS_KM;
   rivers.update(cameraKm);
   palms.update(cameraKm);
+  updateSound(dt, cameraKm);
   ancient.update(cameraUnit.copy(camera.position).divideScalar(R), (lat, lon) => debug.noFog || debug.revealAll || fog.isRevealed(lat, lon));
 
   // The camera near plane grows with altitude: this keeps depth precise so the fog
@@ -1076,6 +1229,47 @@ function frame(time: number) {
   }
   renderer.render(scene, camera);
   requestAnimationFrame(frame);
+}
+
+/** Where the traveller was at the start of the frame (to know how fast they actually moved). */
+const framePosition = new THREE.Vector3();
+
+let riverKm = Infinity;
+let riverCheck = 0;
+
+function updateSound(dt: number, cameraKm: number) {
+  // distance to the nearest river — a few times a second is enough
+  riverCheck -= dt;
+  if (riverCheck <= 0) {
+    riverCheck = 0.25;
+    riverKm = rivers.distanceKm(walker.position, 15);
+  }
+  const movedKm = walker.position.angleTo(framePosition) * EARTH_RADIUS_KM;
+  updateViewVectors();
+  // the undiscovered places you can sense: their sound comes from their direction on the screen
+  const hints = hiddenLayer
+    .sensed(walker.position, (pl) => progress.isDiscovered(pl))
+    .filter((pl) => pl.kind !== "well")
+    .map((pl) => {
+      const v = latLonToVec(pl.lat, pl.lon);
+      const km = walker.position.angleTo(v) * EARTH_RADIUS_KM;
+      const dir = v.addScaledVector(walker.position, -v.dot(walker.position));
+      const pan = dir.lengthSq() > 1e-14 ? THREE.MathUtils.clamp(dir.normalize().dot(viewRight), -1, 1) : 0;
+      const gain = Math.pow(1 - Math.min(1, km / SENSE_KM), 1.5);
+      return { id: pl.id, kind: pl.kind, pan, gain };
+    });
+  sound.update({
+    dt,
+    terrain: terrainNow,
+    riverKm,
+    onWater,
+    inCity: !!cityLayer.cityAt(walker.position),
+    altitudeKm: cameraKm,
+    movingKmS: dt > 0 ? movedKm / dt : 0,
+    transport: transportNow,
+    running: keys.has("ShiftLeft") || keys.has("ShiftRight"),
+    hints,
+  });
 }
 
 function resize() {
